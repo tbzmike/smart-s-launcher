@@ -389,20 +389,16 @@ public final class FreeformRealGesture207Test {
         String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
         assertTrue(prefs.edit().putBoolean("root-mode",true).commit());
         installRootTransport();
-        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+        // This test drives the real Home activity using shell/input and never
+        // calls scenario.onActivity. Android may retain a Home activity after
+        // finish(), so don't use ActivityScenario.close as a teardown assertion.
+        try{
+            shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
             shell("am force-stop "+PKG);
             shell("am force-stop com.tbzmike.shortcutfixture.icebox");
             shell("settings put secure enabled_accessibility_services "+enabled);
             shell("input keyevent KEYCODE_HOME");
-            try { checkFullscreenLiveStack(); }
-            finally {
-                shell("am force-stop "+PKG);
-                shell("am force-stop com.tbzmike.shortcutfixture.icebox");
-                if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
-                else shell("settings put secure enabled_accessibility_services "+previous);
-                shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
-                instrumentation.waitForIdleSync();
-            }
+            checkFullscreenLiveStack();
         }finally{
             if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
             else shell("settings put secure enabled_accessibility_services "+previous);

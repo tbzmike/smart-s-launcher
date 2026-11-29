@@ -394,6 +394,9 @@ final class FullscreenLiveStack {
     private final class Card implements TextureView.SurfaceTextureListener{
         final NativeTaskClient.Task task;final Size size;final FrameLayout container;final TextureView texture;
         Surface surface;boolean hasFrame;
+        private Runnable previewRetry;
+        private int previewAttempts;
+        private static final int MAX_PREVIEW_ATTEMPTS=3;
         Card(NativeTaskClient.Task task,Size size){
             this.task=task;this.size=size;
             container=new FrameLayout(context);container.setBackground(shape(Color.BLACK));container.setPadding(dp(2),dp(2),dp(2),dp(2));
@@ -411,13 +414,34 @@ final class FullscreenLiveStack {
             if(cards.get(task.id)!=this)return;
             t.setDefaultBufferSize(size.getWidth(),size.getHeight());
             surface=new Surface(t);
-            if(!LiveBubbleDisplays.attachPreview(task,surface)){surface.release();surface=null;}
+            previewAttempts=0;
+            attachAndWatch();
+        }
+        private void attachAndWatch(){
+            if(cards.get(task.id)!=this||surface==null||!surface.isValid()||hasFrame)return;
+            previewAttempts++;
+            boolean attached=LiveBubbleDisplays.attachPreview(task,surface);
+            if(fr.neamar.kiss.BuildConfig.DEBUG)
+                android.util.Log.i(MOTION_TAG,"Preview attach task="+task.id+" attempt="+previewAttempts+" attached="+attached);
+            if(previewAttempts>=MAX_PREVIEW_ATTEMPTS)return;
+            previewRetry=()->{
+                previewRetry=null;
+                if(cards.get(task.id)!=this||surface==null||hasFrame)return;
+                // Restore the existing discard consumer before retrying the same
+                // producer. No new display, bitmap, or duplicate live window.
+                LiveBubbleDisplays.detachPreview(task.id,surface);
+                attachAndWatch();
+            };
+            main.postDelayed(previewRetry,attached?900:200);
+        }
+        private void cancelPreviewRetry(){
+            if(previewRetry!=null){main.removeCallbacks(previewRetry);previewRetry=null;}
         }
         public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){t.setDefaultBufferSize(size.getWidth(),size.getHeight());}
         public boolean onSurfaceTextureDestroyed(SurfaceTexture t){detach();return true;}
         public void onSurfaceTextureUpdated(SurfaceTexture t){
-            if(!hasFrame){hasFrame=true;onFirstFrame(this);}
+            if(!hasFrame){hasFrame=true;cancelPreviewRetry();onFirstFrame(this);}
         }
-        void detach(){hasFrame=false;if(surface!=null){LiveBubbleDisplays.detachPreview(task.id,surface);surface.release();surface=null;}}
+        void detach(){cancelPreviewRetry();hasFrame=false;if(surface!=null){LiveBubbleDisplays.detachPreview(task.id,surface);surface.release();surface=null;}}
     }
 }
