@@ -533,6 +533,41 @@ final class FreeformSession {
             if (entry.minimized || task.mode != 5) return false;
             entry.popup.set(task.bounds);
             if (!save(context, entries)) return false;
+            // Android 15 can retain the old freeform compositor crop even after
+            // the native resize and fullscreen bounds have been verified. Use the
+            // same task-preserving display transfer as live-window maximize on
+            // this version, without changing the user's icon-bubble preference.
+            if (android.os.Build.VERSION.SDK_INT == 35) {
+                Rect previous = new Rect(entry.popup);
+                entry.minimized = true;
+                if (!save(context, entries)) return false;
+                boolean parked = client.park(task, "live");
+                NativeTaskClient.Task current = exact(client.list(false), entry);
+                if (current != null && current.display > 0) {
+                    if (parked && client.action("maximize", current, null)
+                            && awaitGeometry(client, id, component, 1, area, tolerance(context), true) != null) {
+                        entry.minimized = false;
+                        return save(context, entries);
+                    }
+                    // Keep the recovery journal if the transfer or return is uncertain.
+                    current = exact(client.list(false), entry);
+                    if (current != null && current.display == 0 && current.mode == 1
+                            && awaitGeometry(client,id,component,1,area,tolerance(context),true)!=null) {
+                        entry.minimized=false;
+                        return save(context,entries);
+                    }
+                    if (current != null && client.action("restorePinned",current,previous)
+                            && awaitGeometry(client,id,component,5,previous,tolerance(context),false)!=null) {
+                        entry.minimized=false;
+                        save(context,entries);
+                    }
+                    return false;
+                }
+                if (current == null || current.display != 0 || current.mode != 5) return false;
+                entry.minimized=false;
+                if (!save(context,entries)) return false;
+                task=current;
+            }
             if (!client.action("maximize", task, null)) return false;
             if (awaitGeometry(client, id, component, 1, area, tolerance(context), true) != null) return true;
             // Desktop policy may have left another task in front after the transition.
