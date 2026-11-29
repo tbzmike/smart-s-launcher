@@ -1,6 +1,10 @@
 package fr.neamar.kiss.freeform;
 
 import android.annotation.SuppressLint;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
+import android.view.animation.PathInterpolator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -37,7 +41,17 @@ final class FullscreenLiveStack {
     private final LinkedHashMap<Integer,Card> cards=new LinkedHashMap<>();
     private final ArrayList<Integer> order=new ArrayList<>();
     private final Rect usable=new Rect();
-    private FrameLayout root;
+    // The stack stays in this single window. During fullscreen motion only its
+    // transparent viewport grows; the same live card TextureView is transformed.
+    private FrameLayout viewport,root;
+    private ValueAnimator motion;
+    private Card motionCard;
+    private int awaitingRestore=-1;
+    private int pendingEnter=-1;
+    private boolean expandedViewport;
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable enterTimeout;
+    private static final String MOTION_TAG="SmartSCardMotion";
     private TextView handle,close;
     private WindowManager.LayoutParams lp;
     private int selected=-1;
@@ -55,10 +69,14 @@ final class FullscreenLiveStack {
     }
     private static int clamp(int value,int min,int max){return Math.max(min,Math.min(value,Math.max(min,max)));}
     void show(List<NativeTaskClient.Task> tasks,Rect area){
-        if(tasks.isEmpty()||area.isEmpty()){clear();return;}
-        if(touching){changedWhileTouch=true;deferred=new ArrayList<>(tasks);deferredArea=new Rect(area);return;}
+        if(area.isEmpty()){clear();return;}
+        if(touching||motion!=null||awaitingRestore>=0||pendingEnter>=0){
+            changedWhileTouch=true;deferred=new ArrayList<>(tasks);deferredArea=new Rect(area);return;
+        }
+        if(tasks.isEmpty()){clear();return;}
         usable.set(area);
         boolean changed=false;
+        Card newest=null;
         Set<Integer> wanted=new HashSet<>();
         for(NativeTaskClient.Task task:tasks){
             Size size=LiveBubbleDisplays.previewSize(task);
@@ -72,20 +90,33 @@ final class FullscreenLiveStack {
                 if(root==null)create();
                 Card card=new Card(task,size);cards.put(task.id,card);
                 root.addView(card.container,new FrameLayout.LayoutParams(1,1));
-                order.add(task.id);selected=task.id;changed=true;
+                order.add(task.id);selected=task.id;changed=true;newest=card;
             }
         }
         for(int id:new ArrayList<>(cards.keySet()))if(!wanted.contains(id)){removeCard(id);changed=true;}
         if(order.isEmpty()){clear();return;}
         if(!cards.containsKey(selected)){selected=order.get(order.size()-1);changed=true;}
         layout(changed);
+        if(newest!=null&&newest.task.id==selected&&motionEnabled()){
+            pendingEnter=newest.task.id;
+            final Card entering=newest;
+            // Wait for a real producer frame; never animate an empty TextureView.
+            enterTimeout=()->{if(pendingEnter==entering.task.id){pendingEnter=-1;enterTimeout=null;flushDeferred();}};
+            main.postDelayed(enterTimeout,1200);
+        }
+    }
+    private boolean motionEnabled(){
+        return FullscreenPresentation.motionDuration(context)>0&&ValueAnimator.areAnimatorsEnabled();
     }
     private void create(){
+        viewport=new FrameLayout(context);
+        viewport.setClipChildren(false);viewport.setClipToPadding(false);
         root=new FrameLayout(context);
-        root.setClipChildren(false);
+        root.setClipChildren(false);root.setClipToPadding(false);
+        viewport.addView(root,new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.LEFT));
         root.setContentDescription("Fullscreen live miniature card stack");
-        root.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)actions.restore(card.task);});
-        root.setOnLongClickListener(v->{Card card=cards.get(selected);if(card!=null)actions.floating(card.task);return card!=null;});
+        root.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)restoreAnimated(card);});
+        root.setOnLongClickListener(v->{Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);return card!=null;});
         root.setOnTouchListener(gesture(false));
         handle=new TextView(context);handle.setTextColor(Color.WHITE);handle.setTextSize(11);
         handle.setGravity(Gravity.CENTER);handle.setBackground(shape(0xff20342f));
@@ -94,7 +125,7 @@ final class FullscreenLiveStack {
         root.addView(handle,new FrameLayout.LayoutParams(1,1));
         close=new TextView(context);close.setText("×");close.setTextColor(Color.WHITE);close.setGravity(Gravity.CENTER);
         close.setTextSize(17);close.setBackground(shape(0xff7a3035));close.setContentDescription("Close selected fullscreen app");
-        close.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)actions.close(card.task);});
+        close.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null&&!motionBusy())closeAnimated(card);});
         root.addView(close,new FrameLayout.LayoutParams(1,1));
         int initialWidth=Math.max(1,Math.min(dp(120),usable.width()/3));
         int initialHeight=Math.max(1,Math.min(initialWidth*16/9,usable.height()/3))+dp(24);
@@ -105,7 +136,7 @@ final class FullscreenLiveStack {
         lp.gravity=Gravity.TOP|Gravity.LEFT;lp.setFitInsetsTypes(0);lp.setTitle("Smart S fullscreen live stack");
         lp.x=clamp(saved.getInt("live-stack-x",usable.right-initialWidth-dp(4)),usable.left,usable.right-initialWidth);
         lp.y=clamp(saved.getInt("live-stack-y",usable.top+dp(4)),usable.top,usable.bottom-initialHeight);
-        try{wm.addView(root,lp);}catch(RuntimeException failure){root=null;throw failure;}
+        try{wm.addView(viewport,lp);}catch(RuntimeException failure){root=null;viewport=null;throw failure;}
     }
     private void layout(boolean changed){
         int oldWidth=width,oldHeight=height,oldPeek=peek,oldHeader=header;
@@ -133,7 +164,7 @@ final class FullscreenLiveStack {
         }
         int x=clamp(saved.getInt("live-stack-x",usable.right-totalW-dp(4)),usable.left,usable.right-totalW);
         int y=clamp(saved.getInt("live-stack-y",usable.top+dp(4)),usable.top,usable.bottom-totalH);
-        if(lp.width!=totalW||lp.height!=totalH||lp.x!=x||lp.y!=y){
+        if(!expandedViewport&&(lp.width!=totalW||lp.height!=totalH||lp.x!=x||lp.y!=y)){
             lp.width=totalW;lp.height=totalH;lp.x=x;lp.y=y;update();
         }
     }
@@ -141,12 +172,130 @@ final class FullscreenLiveStack {
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT);
         p.leftMargin=x;p.topMargin=y;v.setLayoutParams(p);
     }
-    private void update(){try{if(root!=null)wm.updateViewLayout(root,lp);}catch(RuntimeException ignored){}}
+    private void update(){try{if(viewport!=null)wm.updateViewLayout(viewport,lp);}catch(RuntimeException ignored){}}
+    private boolean motionBusy(){return motion!=null||awaitingRestore>=0||pendingEnter>=0;}
+    private int stackX,stackY,stackWidth,stackHeight;
+    private void expandViewport(){
+        stackX=lp.x;stackY=lp.y;stackWidth=lp.width;stackHeight=lp.height;
+        // Keep the real stack geometry fixed, with an offset inside the
+        // fullscreen animation window. No per-frame WindowManager relayout.
+        FrameLayout.LayoutParams child=new FrameLayout.LayoutParams(stackWidth,stackHeight,Gravity.TOP|Gravity.LEFT);
+        child.leftMargin=stackX-usable.left;child.topMargin=stackY-usable.top;
+        root.setLayoutParams(child);
+        lp.x=usable.left;lp.y=usable.top;lp.width=usable.width();lp.height=usable.height();
+        lp.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        expandedViewport=true;update();
+    }
+    private void resetCard(Card card){
+        if(card==null)return;
+        View v=card.container;v.setScaleX(1);v.setScaleY(1);
+        v.setTranslationX(0);v.setTranslationY(0);v.setAlpha(1);
+    }
+    private void collapseViewport(){
+        if(!expandedViewport||root==null)return;
+        expandedViewport=false;
+        root.setLayoutParams(new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.LEFT));
+        lp.x=stackX;lp.y=stackY;lp.width=stackWidth;lp.height=stackHeight;
+        lp.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;update();
+    }
+    private void clearEnter(){
+        pendingEnter=-1;
+        if(enterTimeout!=null){main.removeCallbacks(enterTimeout);enterTimeout=null;}
+    }
+    private void onFirstFrame(Card card){
+        if(pendingEnter!=card.task.id||cards.get(card.task.id)!=card)return;
+        clearEnter();
+        if(!motionEnabled()||touching||selected!=card.task.id){flushDeferred();return;}
+        animateFullscreen(card,false);
+    }
+    private void restoreAnimated(Card card){
+        if(motionBusy())return;
+        if(!motionEnabled()||!card.hasFrame){actions.restore(card.task);return;}
+        animateFullscreen(card,true);
+    }
+    private void animateFullscreen(Card card,boolean restoring){
+        if(root==null||card.container.getWidth()<=0||card.container.getHeight()<=0){
+            if(restoring)actions.restore(card.task);else flushDeferred();
+            return;
+        }
+        // Use the existing texture and compositor transforms, never capture the
+        // screen or create a second display/surface producer.
+        View v=card.container;
+        int left=lp.x+v.getLeft(),top=lp.y+v.getTop();
+        float scale=Math.min((float)usable.width()/v.getWidth(),(float)usable.height()/v.getHeight());
+        float dx=usable.exactCenterX()-v.getWidth()*scale/2f-left;
+        float dy=usable.exactCenterY()-v.getHeight()*scale/2f-top;
+        v.setPivotX(0);v.setPivotY(0);
+        expandViewport();
+        motionCard=card;
+        ValueAnimator animator=ValueAnimator.ofFloat(restoring?0f:1f,restoring?1f:0f);
+        motion=animator;animator.setDuration(FullscreenPresentation.motionDuration(context));
+        animator.setInterpolator(new PathInterpolator(.2f,.8f,.2f,1f));
+        final boolean[] intermediate={false};
+        final int[] frames={0};
+        java.util.function.Consumer<Float> transform=fraction->{
+            float amount=fraction;
+            v.setScaleX(1+(scale-1)*amount);v.setScaleY(1+(scale-1)*amount);
+            v.setTranslationX(dx*amount);v.setTranslationY(dy*amount);
+        };
+        transform.accept(restoring?0f:1f);
+        animator.addUpdateListener(a->{
+            float amount=(Float)a.getAnimatedValue();transform.accept(amount);frames[0]++;
+            if(amount>.02f&&amount<.98f)intermediate[0]=true;
+        });
+        animator.addListener(new AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(Animator animation){
+                if(motion!=animator)return;
+                motion=null;
+                android.util.Log.i(MOTION_TAG,(restoring?"expand":"shrink")+" task="+card.task.id
+                        +" frames="+frames[0]+" intermediate="+intermediate[0]);
+                if(restoring){
+                    awaitingRestore=card.task.id;
+                    actions.restore(card.task);
+                }else{
+                    resetCard(card);motionCard=null;collapseViewport();flushDeferred();
+                }
+            }
+        });
+        // The viewport must be laid out before the first animated frame.
+        viewport.postOnAnimation(()->{if(motion==animator)animator.start();});
+    }
+    void completeRestore(int id,boolean ok){
+        if(awaitingRestore!=id)return;
+        awaitingRestore=-1;
+        Card old=motionCard;
+        motionCard=null;
+        if(ok){
+            removeCard(id);
+            if(!cards.containsKey(selected))selected=order.isEmpty()?-1:order.get(order.size()-1);
+        }else resetCard(old);
+        collapseViewport();
+        // The service will request a fresh task snapshot after handover. Any
+        // deferred snapshot was captured before the transfer and is stale.
+        deferred=null;deferredArea=null;changedWhileTouch=false;
+        if(order.isEmpty())clear();else layout(true);
+    }
+    private void closeAnimated(Card card){
+        if(!motionEnabled()){actions.close(card.task);return;}
+        card.container.animate().alpha(0f).scaleX(.9f).scaleY(.9f)
+                .setDuration(Math.min(150,FullscreenPresentation.motionDuration(context)))
+                .withEndAction(()->{
+                    resetCard(card);if(cards.get(card.task.id)==card)actions.close(card.task);
+                }).start();
+    }
+    private void swipeAnimated(int direction){
+        Card front=cards.get(selected);
+        if(front==null||!motionEnabled())return;
+        front.container.setTranslationX(direction*dp(18));front.container.setAlpha(.75f);
+        front.container.animate().translationX(0).alpha(1).setDuration(
+                Math.min(180,FullscreenPresentation.motionDuration(context))).start();
+    }
     private View.OnTouchListener gesture(boolean dragHandle){
         return new View.OnTouchListener(){
             float startX,startY;int left,top,kind;long started;
             @Override public boolean onTouch(View v,MotionEvent event){
                 if(root==null)return false;
+                if(motionBusy())return true;
                 switch(event.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
                         touching=true;kind=0;startX=event.getRawX();startY=event.getRawY();
@@ -163,6 +312,7 @@ final class FullscreenLiveStack {
                             else if(kind==2&&order.size()>1){
                                 int index=order.indexOf(selected);
                                 selected=order.get((index+(dx<0?1:order.size()-1))%order.size());layout(true);
+                                swipeAnimated(dx<0?1:-1);
                             }else if(kind==0&&!dragHandle){
                                 if(event.getEventTime()-started>=ViewConfiguration.getLongPressTimeout())root.performLongClick();
                                 else root.performClick();
@@ -177,22 +327,28 @@ final class FullscreenLiveStack {
         };
     }
     private void finishTouch(){
-        touching=false;
-        if(changedWhileTouch){changedWhileTouch=false;List<NativeTaskClient.Task> next=deferred;Rect a=deferredArea;deferred=null;deferredArea=null;if(next!=null)show(next,a);}
+        touching=false;flushDeferred();
+    }
+    private void flushDeferred(){
+        if(motionBusy()||touching)return;
+        if(changedWhileTouch){changedWhileTouch=false;List<NativeTaskClient.Task> next=deferred;Rect a=deferredArea;deferred=null;deferredArea=null;if(next!=null&&a!=null)show(next,a);}
     }
     private void removeCard(int id){
         Card c=cards.remove(id);order.remove(Integer.valueOf(id));
-        if(c!=null){c.detach();if(root!=null)root.removeView(c.container);}
+        if(c!=null){c.container.animate().cancel();c.detach();if(root!=null)root.removeView(c.container);}
     }
     void clear(){
+        clearEnter();
+        ValueAnimator old=motion;motion=null;if(old!=null)old.cancel();
+        awaitingRestore=-1;motionCard=null;expandedViewport=false;
         touching=false;changedWhileTouch=false;deferred=null;deferredArea=null;
         for(int id:new ArrayList<>(cards.keySet()))removeCard(id);
-        if(root!=null){try{wm.removeViewImmediate(root);}catch(RuntimeException ignored){}}
-        root=null;handle=null;close=null;lp=null;selected=-1;
+        if(viewport!=null){try{wm.removeViewImmediate(viewport);}catch(RuntimeException ignored){}}
+        viewport=null;root=null;handle=null;close=null;lp=null;selected=-1;
     }
     private final class Card implements TextureView.SurfaceTextureListener{
         final NativeTaskClient.Task task;final Size size;final FrameLayout container;final TextureView texture;
-        Surface surface;
+        Surface surface;boolean hasFrame;
         Card(NativeTaskClient.Task task,Size size){
             this.task=task;this.size=size;
             container=new FrameLayout(context);container.setBackground(shape(Color.BLACK));container.setPadding(dp(2),dp(2),dp(2),dp(2));
@@ -214,7 +370,9 @@ final class FullscreenLiveStack {
         }
         public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){t.setDefaultBufferSize(size.getWidth(),size.getHeight());}
         public boolean onSurfaceTextureDestroyed(SurfaceTexture t){detach();return true;}
-        public void onSurfaceTextureUpdated(SurfaceTexture t){}
-        void detach(){if(surface!=null){LiveBubbleDisplays.detachPreview(task.id,surface);surface.release();surface=null;}}
+        public void onSurfaceTextureUpdated(SurfaceTexture t){
+            if(!hasFrame){hasFrame=true;onFirstFrame(this);}
+        }
+        void detach(){hasFrame=false;if(surface!=null){LiveBubbleDisplays.detachPreview(task.id,surface);surface.release();surface=null;}}
     }
 }

@@ -278,6 +278,17 @@ public final class FreeformRealGesture207Test {
         return liveTexture(card,true,size);
     }
 
+    private void assertMotion(String direction,int id) throws Exception {
+        long end=SystemClock.elapsedRealtime()+5000;
+        String logs="";
+        while(SystemClock.elapsedRealtime()<end){
+            logs=shell("logcat -d -s SmartSCardMotion:I");
+            if(java.util.regex.Pattern.compile(direction+" task="+id+" frames=([2-9]|[1-9][0-9]+) intermediate=true").matcher(logs).find())return;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("No intermediate animation frames for "+direction+" task "+id+": "+logs);
+    }
+
     private void checkFullscreenLiveStack() throws Exception {
         assertTrue(ui.setRotation(UiAutomation.ROTATION_FREEZE_0));
         long end=SystemClock.elapsedRealtime()+10000;
@@ -285,6 +296,8 @@ public final class FreeformRealGesture207Test {
         assertTrue(usable.height()>usable.width());
         boolean normalStyle=FreeformMinimizeStyle.live(app);
         FullscreenPresentation.set(app,true);
+        FullscreenPresentation.preferences(app).edit().putInt(FullscreenPresentation.MOTION_KEY,400).commit();
+        shell("logcat -c");
         assertEquals("Normal floating window style remains independent",normalStyle,FreeformMinimizeStyle.live(app));
         shell("am start -W --windowingMode 1 -n "+COMPONENT);
         JSONObject first=task(await("first fullscreen card source",d->task(d)!=null&&task(d).getBoolean("focused")));
@@ -307,6 +320,7 @@ public final class FreeformRealGesture207Test {
         assertNotNull(firstTask);
         android.util.Size size=LiveBubbleDisplays.previewSize(firstTask);assertNotNull(size);
         livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
+        assertMotion("shrink",firstId);
         playingWhileBubbled(firstId);
         String second="com.tbzmike.shortcutfixture.icebox";
         shell("am start -W --windowingMode 1 -n "+second+"/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
@@ -334,6 +348,8 @@ public final class FreeformRealGesture207Test {
         await("Swipe selects first card, tap restores exact fullscreen task",d->task(d)!=null&&task(d).getInt("id")==firstId
                 &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
         assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        assertMotion("expand",firstId);
+        livePixels("fullscreen-live-restored-full.png",usable);
         stackFrame(1);
         shell("input keyevent KEYCODE_HOME");
         Rect again=stackFrame(2);
@@ -350,6 +366,7 @@ public final class FreeformRealGesture207Test {
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean previousRoot=prefs.getBoolean("root-mode",false);
         boolean previousStyle=FullscreenPresentation.live(app);
+        int previousMotion=FullscreenPresentation.motionDuration(app);
         String previous=shell("settings get secure enabled_accessibility_services").trim();
         String service=app.getPackageName()+"/fr.neamar.kiss.freeform.FullscreenBubbleService";
         String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
@@ -369,6 +386,7 @@ public final class FreeformRealGesture207Test {
             FreeformTestTransport.install(null);
             prefs.edit().putBoolean("root-mode",previousRoot).commit();
             FullscreenPresentation.set(app,previousStyle);
+            FullscreenPresentation.preferences(app).edit().putInt(FullscreenPresentation.MOTION_KEY,previousMotion).commit();
             ui.setRotation(UiAutomation.ROTATION_UNFREEZE);
         }
     }

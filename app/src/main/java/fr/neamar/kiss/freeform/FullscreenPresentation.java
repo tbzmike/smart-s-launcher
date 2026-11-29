@@ -11,6 +11,22 @@ import fr.neamar.kiss.R;
 @androidx.annotation.RequiresApi(35)
 final class FullscreenPresentation {
     static final String KEY="live_cards";
+    static final String MOTION_KEY="animation_ms";
+    static int motionDuration(Context c){
+        int ms=preferences(c).getInt(MOTION_KEY,250);
+        return ms==0?0:Math.max(150,Math.min(400,ms));
+    }
+    static void chooseMotion(Activity activity){
+        int[] values={0,150,250,400};
+        int checked=2;
+        for(int i=0;i<values.length;i++)if(values[i]==motionDuration(activity))checked=i;
+        new AlertDialog.Builder(activity).setTitle(R.string.fullscreen_motion_title)
+                .setSingleChoiceItems(new CharSequence[]{activity.getText(R.string.fullscreen_motion_off),
+                        "150 ms","250 ms","400 ms"},checked,(dialog,which)->{
+                    preferences(activity).edit().putInt(MOTION_KEY,values[which]).apply();
+                    dialog.dismiss();
+                }).setNegativeButton(android.R.string.cancel,null).show();
+    }
     private FullscreenPresentation(){}
     static SharedPreferences preferences(Context c){return c.getSharedPreferences("fullscreen-presentation",Context.MODE_PRIVATE);}
     static boolean live(Context c){return preferences(c).getBoolean(KEY,false);}
@@ -22,6 +38,7 @@ final class FullscreenPresentation {
                     set(activity,which==1);dialog.dismiss();
                     if(which==1)Toast.makeText(activity,R.string.fullscreen_style_hint,Toast.LENGTH_LONG).show();
                     if(!FullscreenBubbleService.enabled(activity))FullscreenBubbleService.toggle(activity);
-                }).setNegativeButton(android.R.string.cancel,null).show();
+                }).setNeutralButton(R.string.fullscreen_motion_title,(dialog,which)->chooseMotion(activity))
+                .setNegativeButton(android.R.string.cancel,null).show();
     }
 }

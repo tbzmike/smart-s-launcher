@@ -34,4 +34,6 @@
     <string name="fullscreen_style_bubbles">Fullscreen app-icon bubbles</string>
     <string name="fullscreen_style_cards">Fullscreen live miniature cards</string>
     <string name="fullscreen_style_hint">Press Home to minimize. Swipe cards to select; tap to reopen; drag the top handle to move.</string>
+    <string name="fullscreen_motion_title">Fullscreen animation speed</string>
+    <string name="fullscreen_motion_off">Off (instant)</string>
 </resources>

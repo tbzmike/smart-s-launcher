@@ -377,6 +377,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
             }
             main.post(() -> {
                 if (stopped) return;
+                if (!close && stack!=null)stack.completeRestore(t.id,ok);
                 if (!ok) Toast.makeText(this,"Fullscreen task is no longer available",Toast.LENGTH_SHORT).show();
                 schedule();
             });
