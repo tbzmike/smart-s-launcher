@@ -26,6 +26,7 @@ final class BubbleProcessPriority {
     // Access only on the worker.
     private static NativeTaskClient.Pipe pipe;
     private static boolean queued;
+    private static final String TAG="SmartBubblePriority";
 
     private BubbleProcessPriority() {}
 
@@ -54,6 +55,20 @@ final class BubbleProcessPriority {
             closePipe();
             return;
         }
+        // A cold app_process or a task just moved across displays can miss its
+        // first lease synchronization. Keep the same desired identities and retry
+        // a bounded number of times, with no permanent polling daemon.
+        for(int attempt=0;attempt<3;attempt++){
+            synchronized(BubbleProcessPriority.class){
+                if(!wanted.equals(snapshot))return; // a newer snapshot is queued
+            }
+            if(syncOnce(app,snapshot))return;
+            if(attempt<2)android.os.SystemClock.sleep(200L*(attempt+1));
+        }
+        android.util.Log.w(TAG,"Unable to acquire priority lease for tasks "+snapshot.keySet());
+    }
+
+    private static boolean syncOnce(Context app,Map<Integer,NativeTaskClient.Task> snapshot) {
         try {
             if (pipe == null || !pipe.alive()) {
                 closePipe();
@@ -68,22 +83,25 @@ final class BubbleProcessPriority {
             pipe.input().write((line + "\n").getBytes(StandardCharsets.UTF_8));
             pipe.input().flush();
             // Root acknowledges each snapshot. Bounded wait, never on UI or surface thread.
-            long end = android.os.SystemClock.elapsedRealtime() + 2500L;
+            long end = android.os.SystemClock.elapsedRealtime() + 5000L;
             StringBuilder response = new StringBuilder();
             while (android.os.SystemClock.elapsedRealtime() < end && pipe.alive()) {
                 while (pipe.output().available() > 0) {
                     int c = pipe.output().read();
                     if (c < 0) break;
                     if (c == '\n') {
-                        if ("SMART_S_PRIORITY:OK".contentEquals(response)) return;
-                        if ("SMART_S_PRIORITY:ERROR".contentEquals(response)) { closePipe(); return; }
+                        if ("SMART_S_PRIORITY:OK".contentEquals(response)) return true;
+                        if (response.toString().startsWith("SMART_S_PRIORITY:ERROR")) {
+                            android.util.Log.w(TAG,response.toString());
+                            closePipe();return false;
+                        }
                         response.setLength(0);
                     } else if (response.length() < 2048) response.append((char)c);
                 }
                 android.os.SystemClock.sleep(10L);
             }
-        } catch (Exception ignored) { }
-        closePipe();
+        } catch (Exception failure) {android.util.Log.w(TAG,"Lease synchronization failed",failure);}
+        closePipe();return false;
     }
     private static void closePipe() {
         if (pipe == null) return;
@@ -129,6 +147,7 @@ final class BubbleProcessPriority {
                         List<?> rows = (List<?>) tasks.invoke(taskService, 200, false, false, -1);
                         if (running == null || rows == null) throw new IllegalStateException("No process/task snapshot");
                         Map<Integer, ActivityManager.RunningAppProcessInfo> desired = new HashMap<>();
+                        Set<Integer> matchedTasks=new HashSet<>();
                         for (Object row : rows) {
                             Class<?> cls = row.getClass();
                             int id = cls.getField("taskId").getInt(row);
@@ -144,7 +163,9 @@ final class BubbleProcessPriority {
                                 ActivityManager.RunningAppProcessInfo proc = (ActivityManager.RunningAppProcessInfo) object;
                                 if (proc.pid > 0 && proc.uid == top.applicationInfo.uid
                                         && java.util.Objects.equals(top.processName, proc.processName) && proc.pkgList != null
-                                        && Arrays.asList(proc.pkgList).contains(top.packageName)) desired.put(proc.pid, proc);
+                                        && Arrays.asList(proc.pkgList).contains(top.packageName)) {
+                                    desired.put(proc.pid, proc);matchedTasks.add(id);
+                                }
                             }
                         }
                         for (Integer pid : new ArrayList<>(held.keySet())) {
@@ -163,12 +184,13 @@ final class BubbleProcessPriority {
                             important.invoke(service, token, entry.getKey(), true, "Smart S live bubble");
                             held.put(entry.getKey(), entry.getValue());
                         }
-                        if (desired.isEmpty() && !requested.isEmpty())
-                            throw new IllegalStateException("No live bubble activity process found");
+                        if (!matchedTasks.containsAll(requested.keySet()))
+                            throw new IllegalStateException("Live task/process snapshot incomplete: wanted "
+                                    +requested.keySet()+" matched "+matchedTasks);
                         System.out.println("SMART_S_PRIORITY:OK");
                         System.out.flush();
                     } catch (Exception failure) {
-                        System.out.println("SMART_S_PRIORITY:ERROR");
+                        System.out.println("SMART_S_PRIORITY:ERROR "+failure);
                         System.out.flush();
                         break;
                     }
@@ -176,7 +198,7 @@ final class BubbleProcessPriority {
             }
             // Exiting kills the Binder token and releases any remaining importance requests.
         } catch (Exception unavailable) {
-            System.out.println("SMART_S_PRIORITY:ERROR");
+            System.out.println("SMART_S_PRIORITY:ERROR "+unavailable);
             System.out.flush();
         }
     }

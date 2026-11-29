@@ -69,6 +69,7 @@ public final class FreeformRealGesture207Test {
         assertTrue("Live bubble must have an existing app process", originalPid.matches("[0-9]+"));
         long end=SystemClock.elapsedRealtime()+14000;
         int initial=-1,display=-1;
+        boolean advanced=false;
         while(SystemClock.elapsedRealtime()<end) {
             String lines=shell("logcat -d -s SmartBubbleMedia:I");
             for(String line:lines.split("\n")) {
@@ -78,6 +79,7 @@ public final class FreeformRealGesture207Test {
                 if(d==0)continue;
                 if(initial<0 || display!=d) { initial=pos; display=d; }
                 else if(pos>=initial+500) {
+                    advanced=true;
                     assertEquals("Bubble playback must retain its original PID", originalPid,
                             shell("pidof " + PKG).trim().split("\\s+")[0]);
                     int adj = Integer.parseInt(shell("su 0 cat /proc/" + originalPid + "/oom_score_adj").trim());
@@ -100,9 +102,10 @@ public final class FreeformRealGesture207Test {
             }
         }
         try(java.io.FileWriter out=new java.io.FileWriter(new File(dir,"playback-logcat.txt"))){
-            out.write(shell("logcat -d -s SmartBubbleMedia:V SmartMini:V MediaPlayer:V MediaCodec:V"));
+            out.write(shell("logcat -d -s SmartBubbleMedia:V SmartBubblePriority:V SmartMini:V MediaPlayer:V MediaCodec:V"));
         }
-        throw new AssertionError("Media playback did not advance on the bubbled task's display: "+taskId+" "+shell("logcat -d -s SmartBubbleMedia:I | tail -15"));
+        throw new AssertionError((advanced?"Playback advanced but the explicit priority lease was not verified: ":"Media playback did not advance: ")
+                +taskId+" "+shell("logcat -d -s SmartBubblePriority:V"));
     }
 
     private Rect longPressMenu(Rect bubble) throws Exception {

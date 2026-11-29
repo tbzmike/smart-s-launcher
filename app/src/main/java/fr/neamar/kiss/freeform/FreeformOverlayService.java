@@ -70,6 +70,8 @@ public final class FreeformOverlayService extends Service {
     private static final int NOTIFICATION_ID = 20615;
     private static final String STOP = "fr.neamar.kiss.freeform.RESTORE_AND_STOP";
     private static final AtomicInteger PENDING_OPEN = new AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicLong OPEN_GENERATION = new java.util.concurrent.atomic.AtomicLong();
+    private int latestStartId;
     private static volatile java.lang.ref.WeakReference<FreeformOverlayService> active =
             new java.lang.ref.WeakReference<>(null);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -118,6 +120,7 @@ public final class FreeformOverlayService extends Service {
     public static boolean prepare(Context context) {
         if (!Settings.canDrawOverlays(context)) return false;
         PENDING_OPEN.incrementAndGet();
+        OPEN_GENERATION.incrementAndGet();
         try {
             ContextCompat.startForegroundService(context, new Intent(context, FreeformOverlayService.class));
             return true;
@@ -263,6 +266,7 @@ public final class FreeformOverlayService extends Service {
     }
 
     @Override public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
+        latestStartId=startId;
         lastOpen = SystemClock.elapsedRealtime();
         if (intent != null && STOP.equals(intent.getAction())) stopAndRestore();
         else requestRefresh();
@@ -321,12 +325,14 @@ public final class FreeformOverlayService extends Service {
             return;
         }
         if (!FreeformSession.hasJournal(this)) {
-            if (SystemClock.elapsedRealtime() - lastOpen > 6000) { stopSelf(); return; }
+            if (SystemClock.elapsedRealtime() - lastOpen > 6000 && PENDING_OPEN.get()==0
+                    && !FreeformSession.hasJournal(this)) { stopSelf(latestStartId); return; }
             later(1000); return;
         }
         Rect area = displayAreaFor(wm);
         boolean normalize = normalizeOnRefresh;
         normalizeOnRefresh = false;
+        final long generation=OPEN_GENERATION.get();
         refreshing = true;
         worker.execute(() -> {
             FreeformSession.Snapshot snapshot;
@@ -338,7 +344,8 @@ public final class FreeformOverlayService extends Service {
                 refreshing = false;
                 // A touch or command can start during a background read. Its worker is queued
                 // after this read; never replace controls or clear command ownership mid-gesture.
-                if (busy || dragging > 0 || stopping || PENDING_OPEN.get() > 0) {
+                if (busy || dragging > 0 || stopping || PENDING_OPEN.get() > 0
+                        || generation!=OPEN_GENERATION.get()) {
                     if (normalize) normalizeOnRefresh = true;
                     later(650);
                     return;
@@ -349,7 +356,16 @@ public final class FreeformOverlayService extends Service {
                     later(6000);
                     return;
                 }
-                if (state.entries.isEmpty()) { removeOverlays(); stopSelf(); return; }
+                if (state.entries.isEmpty()) {
+                    // An empty read started before a new launch must never stop
+                    // the service or remove its newly registered decorations.
+                    if(FreeformSession.hasJournal(this)){requestRefresh();return;}
+                    removeOverlays();
+                    if(SystemClock.elapsedRealtime()-lastOpen>6000 && PENDING_OPEN.get()==0)
+                        stopSelf(latestStartId);
+                    else later(1000);
+                    return;
+                }
                 if (screenReady && dragging == 0) render(state);
                 boolean visible = false;
                 for (NativeTaskClient.Task task : state.tasks) {
