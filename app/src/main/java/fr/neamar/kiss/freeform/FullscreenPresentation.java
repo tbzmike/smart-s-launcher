@@ -8,6 +8,7 @@ import android.widget.Toast;
 import fr.neamar.kiss.R;
 
 /** Independent preference for the Home/fullscreen switcher. */
+@androidx.annotation.RequiresApi(35)
 final class FullscreenPresentation {
     static final String KEY="live_cards";
     private FullscreenPresentation(){}

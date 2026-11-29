@@ -206,7 +206,12 @@ public final class FullscreenBubbleService extends AccessibilityService {
                 if(t.display>0 && LiveBubbleDisplays.previewSize(t)!=null){members.add(t);wanted.remove(id);}
                 else if(promoting.contains(key))wanted.remove(id);
             }
-            stack.show(members,area());
+            try { stack.show(members,area()); }
+            catch(RuntimeException unavailable){
+                stack.clear();
+                for(NativeTaskClient.Task member:members)wanted.add(member.id);
+                android.util.Log.w("SmartMini","Fullscreen live overlay unavailable",unavailable);
+            }
             folder.clear();
         }else{
             stack.clear();
@@ -377,7 +382,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
             });
         });
     }
-    private void remove(View v) { if (v != null && v.getParent() != null) wm.removeViewImmediate(v); }
+    private void remove(View v) { if (v != null && v.getParent() != null) try{wm.removeViewImmediate(v);}catch(RuntimeException ignored){} }
     private void hideTarget() { remove(target); target=null; }
     private void shutdown() {
         if (stopped) return;

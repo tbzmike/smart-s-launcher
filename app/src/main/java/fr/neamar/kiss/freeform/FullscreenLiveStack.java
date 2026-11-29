@@ -137,7 +137,7 @@ final class FullscreenLiveStack {
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT);
         p.leftMargin=x;p.topMargin=y;v.setLayoutParams(p);
     }
-    private void update(){try{if(root!=null&&root.isAttachedToWindow())wm.updateViewLayout(root,lp);}catch(RuntimeException ignored){}}
+    private void update(){try{if(root!=null)wm.updateViewLayout(root,lp);}catch(RuntimeException ignored){}}
     private View.OnTouchListener gesture(boolean dragHandle){
         return new View.OnTouchListener(){
             float startX,startY;int left,top,kind;long started;

@@ -165,6 +165,8 @@ public final class FreeformRealGesture207Test {
     }
 
     private void checkFullscreenSwitching() throws Exception {
+        boolean previousStyle=FullscreenPresentation.live(app);
+        FullscreenPresentation.set(app,false);
         String previous = shell("settings get secure enabled_accessibility_services").trim();
         String service = app.getPackageName() + "/fr.neamar.kiss.freeform.FullscreenBubbleService";
         String enabled = "null".equals(previous) || previous.isEmpty() ? service : previous + ":" + service;
@@ -234,10 +236,94 @@ public final class FreeformRealGesture207Test {
             shell("input keyevent KEYCODE_HOME");
             dropFolder("fullscreen");
             await("bulk close removes both switcher tasks", d -> task(d)==null && !d.getJSONArray("tasks").toString().contains(second));
+            checkFullscreenLiveStack();
         } finally {
+            FullscreenPresentation.set(app,previousStyle);
             if ("null".equals(previous) || previous.isEmpty()) shell("settings delete secure enabled_accessibility_services");
             else shell("settings put secure enabled_accessibility_services " + previous);
         }
+    }
+
+    private Rect stackFrame(int count) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+18000;
+        int extra=Math.min(3,count-1)*dp(12);
+        int expected=Math.max(1,Math.min(dp(120),usable.width()/3))+extra;
+        while(SystemClock.elapsedRealtime()<deadline){
+            Rect found=null;
+            for(WindowFrameLookup.Window w:WindowFrameLookup.parse(shell("dumpsys window -a windows"))){
+                if(!w.name.equals("Smart S fullscreen live stack")||!w.valid())continue;
+                assertNull("Duplicate fullscreen live stack",found);
+                found=new Rect(w.frame[0],w.frame[1],w.frame[2],w.frame[3]);
+            }
+            if(found!=null&&Math.abs(found.width()-expected)<=dp(3))return found;
+            SystemClock.sleep(150);
+        }
+        throw new AssertionError("Missing fullscreen live stack with "+count+" cards");
+    }
+
+    private Rect stackTexture(Rect stack,int count,android.util.Size size) {
+        int extra=Math.min(3,count-1)*dp(12);
+        Rect card=new Rect(stack.left+extra,stack.top+dp(24)+extra,stack.right,stack.bottom);
+        return liveTexture(card,true,size);
+    }
+
+    private void checkFullscreenLiveStack() throws Exception {
+        assertTrue(ui.setRotation(UiAutomation.ROTATION_FREEZE_0));
+        long end=SystemClock.elapsedRealtime()+10000;
+        do{usable=area();if(usable.height()>usable.width())break;SystemClock.sleep(150);}while(SystemClock.elapsedRealtime()<end);
+        assertTrue(usable.height()>usable.width());
+        boolean normalStyle=FreeformMinimizeStyle.live(app);
+        FullscreenPresentation.set(app,true);
+        assertEquals("Normal floating window style remains independent",normalStyle,FreeformMinimizeStyle.live(app));
+        shell("am start -W --windowingMode 1 -n "+COMPONENT);
+        JSONObject first=task(await("first fullscreen card source",d->task(d)!=null&&task(d).getBoolean("focused")));
+        int firstId=first.getInt("id");
+        String pid=shell("pidof "+PKG).trim().split("\\s+")[0];
+        SystemClock.sleep(850);
+        shell("input keyevent KEYCODE_HOME");
+        await("Home parks same fullscreen app",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
+        Rect one=stackFrame(1);
+        NativeTaskClient.Task firstTask=null;
+        for(NativeTaskClient.Task row:new NativeTaskClient(app).list(false))if(row.id==firstId)firstTask=row;
+        assertNotNull(firstTask);
+        android.util.Size size=LiveBubbleDisplays.previewSize(firstTask);assertNotNull(size);
+        livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
+        playingWhileBubbled(firstId);
+        String second="com.tbzmike.shortcutfixture.icebox";
+        shell("am start -W --windowingMode 1 -n "+second+"/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
+        SystemClock.sleep(850);
+        shell("input keyevent KEYCODE_HOME");
+        Rect two=stackFrame(2);
+        livePixels("fullscreen-live-stacked.png",stackTexture(two,2,size));
+        // Swipe left on content: the next card becomes selected without task transfer.
+        Rect front=stackTexture(two,2,size);
+        motion(MotionEvent.ACTION_DOWN,front.centerX(),front.centerY());
+        motion(MotionEvent.ACTION_MOVE,front.centerX()-dp(35),front.centerY());
+        motion(MotionEvent.ACTION_UP,front.centerX()-dp(35),front.centerY());
+        livePixels("fullscreen-live-swiped.png",stackTexture(two,2,size));
+        assertEquals(firstTask.display,task(state()).getInt("display"));
+        assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        // Move the entire overlay using the top handle.
+        int hx=two.left+dp(28),hy=two.top+dp(12);
+        motion(MotionEvent.ACTION_DOWN,hx,hy);
+        motion(MotionEvent.ACTION_MOVE,hx-dp(35),hy+dp(35));
+        motion(MotionEvent.ACTION_UP,hx-dp(35),hy+dp(35));
+        Rect moved=stackFrame(2);
+        assertTrue("Whole stack moves",Math.abs(moved.left-two.left)>=dp(15)||Math.abs(moved.top-two.top)>=dp(15));
+        front=stackTexture(moved,2,size);
+        tap(front.centerX(),front.centerY());
+        await("Swipe selects first card, tap restores exact fullscreen task",d->task(d)!=null&&task(d).getInt("id")==firstId
+                &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
+        assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        stackFrame(1);
+        shell("input keyevent KEYCODE_HOME");
+        Rect again=stackFrame(2);
+        livePixels("fullscreen-live-return.png",stackTexture(again,2,size));
+        tap(again.right-dp(12),again.top+dp(12));
+        await("Close selected card only",d->task(d)==null&&d.getJSONArray("tasks").toString().contains(second));
+        Rect remaining=stackFrame(1);
+        tap(remaining.right-dp(12),remaining.top+dp(12));
+        await("Remaining card closes independently",d->!d.getJSONArray("tasks").toString().contains(second));
     }
 
     private int dp(int value) { return Math.round(value * density); }
