@@ -50,6 +50,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private String lastPackage = "";
     private boolean reading, dirty, stopped;
     private final Set<String> attempted = new HashSet<>();
+    private long taskGeneration;
     private final Set<String> pendingForeground = new LinkedHashSet<>();
     private TextView target;
     private final Runnable refresh = this::readTasks;
@@ -142,12 +143,14 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private void readTasks() {
         if (reading) { dirty = true; return; }
         reading = true;
+        final long generation=taskGeneration;
         worker.execute(() -> {
             List<NativeTaskClient.Task> tasks = new NativeTaskClient(this).list(false);
             Set<Integer> managed = FreeformSession.managedIds(this);
             main.post(() -> {
                 reading = false;
                 if (stopped) return;
+                if (generation!=taskGeneration) {dirty=false;schedule();return;}
                 if (tasks != null && managed != null) render(tasks, managed);
                 if (dirty) { dirty = false; schedule(); }
             });
@@ -377,6 +380,12 @@ public final class FullscreenBubbleService extends AccessibilityService {
             }
             main.post(() -> {
                 if (stopped) return;
+                if(ok){
+                    taskGeneration++;
+                    String key=t.id+"|"+t.component;
+                    attempted.remove(key);
+                    promoting.remove(key);
+                }
                 if (stack!=null) {
                     if(close)stack.completeClose(t.id,ok);
                     else stack.completeRestore(t.id,ok);

@@ -169,9 +169,22 @@ public final class VisibleHistoryTime199IntegrationTest {
                             HistoryTimeRange.FORMAT_12H).commit());
                     nav.onSurfaceChanged();
                 });
-                Thread.sleep(200);
+                long deadline=android.os.SystemClock.elapsedRealtime()+3000;
+                boolean[] updated={false};
+                do {
+                    scenario.onActivity(activity -> {
+                        HistoryDateNavigator nav=navigator(activity);
+                        nav.onSurfaceChanged();
+                        TextView time=field(nav,"timeRangeLabel");
+                        updated[0]=time.getVisibility()==View.VISIBLE&&time.getText().toString().contains("AM")
+                                &&!time.getText().toString().contains("10h");
+                    });
+                    if(!updated[0])Thread.sleep(100);
+                }while(!updated[0]&&android.os.SystemClock.elapsedRealtime()<deadline);
                 scenario.onActivity(activity -> {
-                    displayed[2] = field(navigator(activity), "timeRangeLabel").getText().toString();
+                    TextView time=field(navigator(activity), "timeRangeLabel");
+                    assertEquals("Time indicator must remain visible",View.VISIBLE,time.getVisibility());
+                    displayed[2] = time.getText().toString();
                     assertFalse("12-hour time must not keep the previous 24h text",
                             displayed[2].contains("10h"));
                     assertTrue("Settings change must update existing time indicator",

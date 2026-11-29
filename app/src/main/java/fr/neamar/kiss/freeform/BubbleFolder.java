@@ -52,11 +52,14 @@ public final class BubbleFolder {
     private TextView handle, target;
     private ScrollView panel;
     private WindowManager.LayoutParams anchor;
+    private boolean dragging;
+    private final Runnable changed;
 
     BubbleFolder(Context c, WindowManager wm, boolean windows, Actions actions, Runnable changed) {
         this.context = c;
         this.wm = wm;
         this.actions = actions;
+        this.changed=changed;
         key = windows ? "windows" : "fullscreen";
         type = windows ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
         prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -85,7 +88,9 @@ public final class BubbleFolder {
         v.setGravity(Gravity.CENTER); v.setTextColor(Color.WHITE); return v;
     }
     boolean show(List<NativeTaskClient.Task> tasks, Rect bounds) {
-        if (!prefs.getBoolean(key, true) || tasks.size() < 2) { clear(); return false; }
+        if (!prefs.getBoolean(key, true)) { clear(); return false; }
+        if(dragging&&handle!=null)return true;
+        if(tasks.size()<2){clear();return false;}
         tasks = new ArrayList<>(tasks);
         java.util.Collections.sort(tasks, (first, second) -> Integer.compare(first.id, second.id));
         boolean different = members.size() != tasks.size() || !area.equals(bounds);
@@ -180,7 +185,7 @@ public final class BubbleFolder {
                         return false;
                     case MotionEvent.ACTION_MOVE:
                         if (!moved && Math.hypot(dx,dy)>ViewConfiguration.get(context).getScaledTouchSlop()){
-                            moved=true; view.cancelLongPress(); if(task==null) collapse(); showTarget();
+                            moved=true; dragging=true;view.cancelLongPress(); if(task==null) collapse(); showTarget();
                         }
                         if(moved && task==null){
                             anchor.x=clamp(left+Math.round(dx),area.left,area.right-anchor.width);
@@ -192,14 +197,17 @@ public final class BubbleFolder {
                     case MotionEvent.ACTION_UP:
                         if(!moved) return false;
                         boolean close=inside(target,e);
+                        dragging=false;
                         view.setPressed(false); view.setTranslationX(0f); view.setTranslationY(0f); hideTarget();
                         if(close){
                             if(task==null){anchor.x=left;anchor.y=top;wm.updateViewLayout(handle,anchor);}
                             collapse(); actions.close(selected);
                         } else if(task==null) prefs.edit().putInt(key+"X",anchor.x).putInt(key+"Y",anchor.y).apply();
+                        changed.run();
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        hideTarget(); view.setTranslationX(0);view.setTranslationY(0);return false;
+                        dragging=false;
+                        hideTarget(); view.setTranslationX(0);view.setTranslationY(0);changed.run();return false;
                     default:return false;
                 }
             }
@@ -238,6 +246,6 @@ public final class BubbleFolder {
         remove(previous);
         hideTarget();
     }
-    void clear(){ collapse();remove(handle);handle=null;members.clear(); }
+    void clear(){ dragging=false;collapse();remove(handle);handle=null;members.clear(); }
     void destroy(){ clear();prefs.unregisterOnSharedPreferenceChangeListener(listener); }
 }

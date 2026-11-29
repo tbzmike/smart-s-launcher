@@ -269,6 +269,12 @@ public final class FreeformRealGesture207Test {
             if(found!=null&&Math.abs(found.width()-expected)<=dp(3))return found;
             SystemClock.sleep(150);
         }
+        File dir=new File(app.getFilesDir(),"freeform207-evidence");
+        assertTrue(dir.isDirectory()||dir.mkdirs());
+        try(java.io.FileWriter out=new java.io.FileWriter(new File(dir,"stack-timeout-"+count+".txt"))){
+            out.write(state().toString(2)+"\n"+shell("dumpsys window windows")
+                    +"\n"+shell("logcat -d -s SmartSCardMotion:I SmartMini:V SmartBubblePriority:V"));
+        }
         throw new AssertionError("Missing fullscreen live stack with "+count+" cards");
     }
 
@@ -377,7 +383,15 @@ public final class FreeformRealGesture207Test {
             shell("am force-stop com.tbzmike.shortcutfixture.icebox");
             shell("settings put secure enabled_accessibility_services "+enabled);
             shell("input keyevent KEYCODE_HOME");
-            checkFullscreenLiveStack();
+            try { checkFullscreenLiveStack(); }
+            finally {
+                shell("am force-stop "+PKG);
+                shell("am force-stop com.tbzmike.shortcutfixture.icebox");
+                if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
+                else shell("settings put secure enabled_accessibility_services "+previous);
+                shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
+                instrumentation.waitForIdleSync();
+            }
         }finally{
             if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
             else shell("settings put secure enabled_accessibility_services "+previous);
