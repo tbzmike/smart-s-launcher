@@ -16,8 +16,8 @@ public final class FixtureFreeformActivity extends Activity {
             handler.postDelayed(this,250);
         }
     };
-    @Override protected void onResume(){super.onResume();resumed=true;if(player!=null)player.start();handler.post(sample);}
-    @Override protected void onPause(){resumed=false;handler.removeCallbacks(sample);if(player!=null && player.isPlaying())player.pause();super.onPause();}
+    @Override protected void onResume(){super.onResume();resumed=true;android.util.Log.i("SmartBubbleMedia","resume "+getTaskId()+" "+getDisplay().getDisplayId());if(player!=null)player.start();handler.removeCallbacks(sample);handler.post(sample);}
+    @Override protected void onPause(){resumed=false;android.util.Log.i("SmartBubbleMedia","pause "+getTaskId()+" "+getDisplay().getDisplayId());handler.removeCallbacks(sample);if(player!=null && player.isPlaying())player.pause();super.onPause();}
     @Override public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
         if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             android.util.Log.i("FreeformFixture", "Back received in task " + getTaskId());
@@ -44,12 +44,13 @@ public final class FixtureFreeformActivity extends Activity {
             layout.addView(video,new android.widget.FrameLayout.LayoutParams(8,8));
             video.getHolder().addCallback(new android.view.SurfaceHolder.Callback(){
                 public void surfaceCreated(android.view.SurfaceHolder holder){
+                    android.util.Log.i("SmartBubbleMedia","surface created "+getTaskId()+" "+getDisplay().getDisplayId());
                     player=android.media.MediaPlayer.create(FixtureFreeformActivity.this,clip);
                     if(player!=null){player.setDisplay(holder);player.setLooping(true);player.setVolume(0.01f,0.01f);
                         if(resumed)player.start();}
                 }
                 public void surfaceChanged(android.view.SurfaceHolder holder,int format,int w,int h){}
-                public void surfaceDestroyed(android.view.SurfaceHolder holder){if(player!=null){player.release();player=null;}}
+                public void surfaceDestroyed(android.view.SurfaceHolder holder){android.util.Log.i("SmartBubbleMedia","surface destroyed "+getTaskId()+" "+getDisplay().getDisplayId());if(player!=null){player.release();player=null;}}
             });
         }
     }

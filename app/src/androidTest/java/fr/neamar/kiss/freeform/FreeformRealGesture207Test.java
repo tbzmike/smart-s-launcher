@@ -93,6 +93,15 @@ public final class FreeformRealGesture207Test {
             }
             SystemClock.sleep(160);
         }
+        File dir=new File(app.getFilesDir(),"freeform207-evidence");assertTrue(dir.isDirectory()||dir.mkdirs());
+        for(String service:new String[]{"activity activities","activity processes","window windows","display","media.audio_flinger","media.player"}){
+            try(java.io.FileWriter out=new java.io.FileWriter(new File(dir,"playback-"+service.replace(' ','-')+".txt"))){
+                out.write(shell("dumpsys "+service));
+            }
+        }
+        try(java.io.FileWriter out=new java.io.FileWriter(new File(dir,"playback-logcat.txt"))){
+            out.write(shell("logcat -d -s SmartBubbleMedia:V SmartMini:V MediaPlayer:V MediaCodec:V"));
+        }
         throw new AssertionError("Media playback did not advance on the bubbled task's display: "+taskId+" "+shell("logcat -d -s SmartBubbleMedia:I | tail -15"));
     }
 
@@ -278,7 +287,15 @@ public final class FreeformRealGesture207Test {
         JSONObject first=task(await("first fullscreen card source",d->task(d)!=null&&task(d).getBoolean("focused")));
         int firstId=first.getInt("id");
         String pid=shell("pidof "+PKG).trim().split("\\s+")[0];
-        SystemClock.sleep(850);
+        // Establish that the fixture is actually playing before testing Home.
+        // This is a precondition, not a substitute for the later parked playback assertion.
+        long playbackStart=SystemClock.elapsedRealtime()+12000;
+        boolean started=false;
+        while(SystemClock.elapsedRealtime()<playbackStart){
+            if(shell("logcat -d -s SmartBubbleMedia:I").contains("tick "+firstId+" 0 ")){started=true;break;}
+            SystemClock.sleep(150);
+        }
+        assertTrue("Fixture media must be playing before Home",started);
         shell("input keyevent KEYCODE_HOME");
         await("Home parks same fullscreen app",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
         Rect one=stackFrame(1);

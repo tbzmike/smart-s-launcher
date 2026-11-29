@@ -208,7 +208,27 @@ public final class NativeTaskBridge {
                         // leash on Android 16, even after WindowState reports drawn.
                         atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,destination);
                         JSONObject direct=awaitFullscreenTask(atm,service,id,component,user,destination,2500);
-                        if(direct!=null){emit(new JSONObject().put("ok",true));return;}
+                        if(direct!=null){
+                            // Reorder only within this display. A task moved from Home's
+                            // background may be visible but remain paused. Do not call
+                            // setFocusedTask (which may take focus from the phone).
+                            Object parked=exactTask(atm,service,id,component,user);
+                            if(parked!=null){
+                                Class<?> wt=Class.forName("android.window.WindowContainerTransaction");
+                                Class<?> tt=Class.forName("android.window.WindowContainerToken");
+                                Object token=parked.getClass().getField("token").get(parked);
+                                Object resume=wt.getConstructor().newInstance();
+                                wt.getMethod("setHidden",tt,boolean.class).invoke(resume,token,false);
+                                try{
+                                    wt.getMethod("reorder",tt,boolean.class,boolean.class)
+                                            .invoke(resume,token,true,false);
+                                }catch(NoSuchMethodException older){
+                                    wt.getMethod("reorder",tt,boolean.class).invoke(resume,token,true);
+                                }
+                                organizerApply(atm,service,wt,resume);
+                            }
+                            emit(new JSONObject().put("ok",true));return;
+                        }
                         Object moved=exactTask(atm,service,id,component,user);
                         if(moved!=null)selected=moved;
                     }
@@ -431,8 +451,13 @@ public final class NativeTaskBridge {
                             }
                             android.os.SystemClock.sleep(50);
                         }
-                        android.os.SystemClock.sleep(180);
+                        // A bounds update can be reported before Shell's resize
+                        // transition finishes. Keep mode change out of that transition.
+                        android.os.SystemClock.sleep(420);
                     }
+                    Object fullscreenTask=exactTask(atm,service,id,component,user);
+                    if(fullscreenTask==null)throw new IllegalStateException("Fullscreen task disappeared");
+                    transaction = newFullscreenTransaction(fullscreenTask,id,0);
                     hidden.invoke(transaction, token, false);
                     windowMode.invoke(transaction, token, 1);
                     transactionType.getMethod("setActivityWindowingMode",tokenType,int.class)
@@ -462,7 +487,7 @@ public final class NativeTaskBridge {
             // configuration. AOSP falls back to legacy apply when no transition player exists.
             if ("minimize".equals(action) || "restore".equals(action) || "maximize".equals(action) || "resize".equals(action)) {
                 int transition = "minimize".equals(action) ? 4 /* TRANSIT_TO_BACK */
-                        : ("restore".equals(action) && display == 0 && !info.getBoolean("visible")) ? 3 /* TRANSIT_TO_FRONT */
+                        : "maximize".equals(action) || ("restore".equals(action) && display == 0 && !info.getBoolean("visible")) ? 3 /* TRANSIT_TO_FRONT */
                         : 6 /* TRANSIT_CHANGE */;
                 organizerType.getMethod("startNewTransition", int.class, transactionType)
                         .invoke(organizer, transition, transaction);
