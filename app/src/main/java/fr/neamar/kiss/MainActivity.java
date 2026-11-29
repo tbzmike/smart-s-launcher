@@ -528,6 +528,10 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
         menu.findItem(R.id.bubble_layouts).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         menu.findItem(R.id.floating_minimize_style).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         menu.findItem(R.id.fullscreen_minimize_style).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
+        MenuItem miniatureMotion = menu.findItem(R.id.miniature_transition_animations);
+        miniatureMotion.setVisible(android.os.Build.VERSION.SDK_INT >= 35);
+        if (android.os.Build.VERSION.SDK_INT >= 35)
+            miniatureMotion.setChecked(fr.neamar.kiss.freeform.FullscreenBubbleService.miniatureAnimationsEnabled(this));
         MenuItem bubbles = menu.findItem(R.id.fullscreen_bubbles);
         bubbles.setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         if (android.os.Build.VERSION.SDK_INT >= 35)
@@ -902,6 +906,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
             fr.neamar.kiss.freeform.BubbleFolder.choose(this);
             return true;
         }
+        if (item.getItemId() == R.id.miniature_transition_animations && android.os.Build.VERSION.SDK_INT >= 35) {
+            boolean enabled = !fr.neamar.kiss.freeform.FullscreenBubbleService.miniatureAnimationsEnabled(this);
+            fr.neamar.kiss.freeform.FullscreenBubbleService.setMiniatureAnimationsEnabled(this, enabled);
+            item.setChecked(enabled);
+            return true;
+        }
         if (item.getItemId() == R.id.fullscreen_minimize_style && android.os.Build.VERSION.SDK_INT >= 35) {
             fr.neamar.kiss.freeform.FullscreenBubbleService.chooseStyle(this);
             return true;
@@ -1105,6 +1115,10 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
         menu.findItem(R.id.bubble_layouts).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         menu.findItem(R.id.floating_minimize_style).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         menu.findItem(R.id.fullscreen_minimize_style).setVisible(android.os.Build.VERSION.SDK_INT >= 35);
+        MenuItem miniatureMotion = menu.findItem(R.id.miniature_transition_animations);
+        miniatureMotion.setVisible(android.os.Build.VERSION.SDK_INT >= 35);
+        if (android.os.Build.VERSION.SDK_INT >= 35)
+            miniatureMotion.setChecked(fr.neamar.kiss.freeform.FullscreenBubbleService.miniatureAnimationsEnabled(this));
         MenuItem bubbles = menu.findItem(R.id.fullscreen_bubbles);
         bubbles.setVisible(android.os.Build.VERSION.SDK_INT >= 35);
         if (android.os.Build.VERSION.SDK_INT >= 35)

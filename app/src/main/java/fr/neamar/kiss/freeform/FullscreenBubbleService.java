@@ -64,6 +64,14 @@ public final class FullscreenBubbleService extends AccessibilityService {
         return false;
     }
 
+    public static boolean miniatureAnimationsEnabled(Context context){
+        return FullscreenPresentation.motionEnabled(context);
+    }
+
+    public static void setMiniatureAnimationsEnabled(Context context,boolean enabled){
+        FullscreenPresentation.setMotionEnabled(context,enabled);
+    }
+
     public static void chooseStyle(Activity activity) {
         FullscreenPresentation.choose(activity);
     }

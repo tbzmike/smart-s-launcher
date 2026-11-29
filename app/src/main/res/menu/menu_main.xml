@@ -4,6 +4,7 @@
     <item android:id="@+id/floating_minimize_style" android:title="@string/floating_minimize_style" app:showAsAction="never" />
     <item android:id="@+id/bubble_layouts" android:title="Bubble folder layouts" app:showAsAction="never" />
     <item android:id="@+id/fullscreen_minimize_style" android:title="@string/fullscreen_minimize_style" app:showAsAction="never" />
+    <item android:id="@+id/miniature_transition_animations" android:title="@string/miniature_transition_animations" android:checkable="true" app:showAsAction="never" />
     <item android:id="@+id/fullscreen_bubbles" android:checkable="true"
         android:title="@string/fullscreen_bubbles" app:showAsAction="never" />
     <item

@@ -12,6 +12,17 @@ import fr.neamar.kiss.R;
 final class FullscreenPresentation {
     static final String KEY="live_cards";
     static final String MOTION_KEY="animation_ms";
+    private static final String LAST_MOTION_KEY="last_animation_ms";
+    static boolean motionEnabled(Context c){return motionDuration(c)>0;}
+    static void setMotionEnabled(Context c,boolean enabled){
+        SharedPreferences p=preferences(c);
+        int current=motionDuration(c);
+        if(enabled){
+            if(current==0)p.edit().putInt(MOTION_KEY,Math.max(150,Math.min(400,p.getInt(LAST_MOTION_KEY,250)))).apply();
+        }else if(current>0){
+            p.edit().putInt(LAST_MOTION_KEY,current).putInt(MOTION_KEY,0).apply();
+        }
+    }
     static int motionDuration(Context c){
         int ms=preferences(c).getInt(MOTION_KEY,250);
         return ms==0?0:Math.max(150,Math.min(400,ms));
@@ -23,7 +34,9 @@ final class FullscreenPresentation {
         new AlertDialog.Builder(activity).setTitle(R.string.fullscreen_motion_title)
                 .setSingleChoiceItems(new CharSequence[]{activity.getText(R.string.fullscreen_motion_off),
                         "150 ms","250 ms","400 ms"},checked,(dialog,which)->{
-                    preferences(activity).edit().putInt(MOTION_KEY,values[which]).apply();
+                    int duration=values[which];
+                    if(duration==0)setMotionEnabled(activity,false);
+                    else preferences(activity).edit().putInt(MOTION_KEY,duration).putInt(LAST_MOTION_KEY,duration).apply();
                     dialog.dismiss();
                 }).setNegativeButton(android.R.string.cancel,null).show();
     }
