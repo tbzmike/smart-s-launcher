@@ -110,7 +110,7 @@ public final class FreeformRealGesture207Test {
 
     private Rect longPressMenu(Rect bubble) throws Exception {
         motion(MotionEvent.ACTION_DOWN,bubble.centerX(),bubble.centerY());
-        SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout()+260);
+        SystemClock.sleep(TemporaryFloatingVisibility.MENU_HOLD_MS+260);
         motion(MotionEvent.ACTION_UP,bubble.centerX(),bubble.centerY());
         return switchBubble("Smart S bubble menu");
     }
@@ -336,6 +336,21 @@ public final class FreeformRealGesture207Test {
         livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
         assertMotion("shrink",firstId);
         long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
+        Rect holdContent=stackTexture(one,1,size);
+        motion(MotionEvent.ACTION_DOWN,holdContent.centerX(),holdContent.centerY());
+        SystemClock.sleep(TemporaryFloatingVisibility.MENU_HOLD_MS+200);
+        switchBubble("Smart S bubble menu");
+        SystemClock.sleep(TemporaryFloatingVisibility.HIDE_HOLD_MS-TemporaryFloatingVisibility.MENU_HOLD_MS+200);
+        motion(MotionEvent.ACTION_UP,holdContent.centerX(),holdContent.centerY());
+        assertTrue("Five second hold hides all floating overlays",TemporaryFloatingVisibility.hidden());
+        playingWhileBubbled(firstId);
+        assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        shell("input keyevent KEYCODE_HOME");
+        long visibleDeadline=SystemClock.elapsedRealtime()+5000;
+        while(TemporaryFloatingVisibility.hidden()&&SystemClock.elapsedRealtime()<visibleDeadline)SystemClock.sleep(100);
+        assertFalse("Actual Home restores all floating overlays",TemporaryFloatingVisibility.hidden());
+        assertEquals("Restore retains miniature position",one,stackFrame(1));
+        livePixels("fullscreen-live-after-hide.png",stackTexture(one,1,size));
         File timingDir=new File(app.getFilesDir(),"freeform207-evidence");
         assertTrue(timingDir.isDirectory()||timingDir.mkdirs());
         try(java.io.FileWriter timing=new java.io.FileWriter(new File(timingDir,"transition-timing.txt"))){

@@ -35,7 +35,7 @@ final class FreeformSession {
         final int id;
         final String component;
         final Rect popup;
-        boolean minimized, liveWindow;
+        boolean minimized, liveWindow, temporarilyHidden;
         int missingReads;
         int bubbleX = -1, bubbleY = -1;
         Entry(int id, String component, Rect popup) {
@@ -46,13 +46,14 @@ final class FreeformSession {
                     new Rect(row.getInt("l"), row.getInt("t"), row.getInt("r"), row.getInt("b")));
             minimized = row.getBoolean("minimized");
             liveWindow = row.optBoolean("liveWindow", false);
+            temporarilyHidden=row.optBoolean("temporarilyHidden",false);
             missingReads = row.optInt("missingReads", 0);
             bubbleX = row.optInt("x", -1); bubbleY = row.optInt("y", -1);
         }
         JSONObject json() throws org.json.JSONException {
             return new JSONObject().put("id", id).put("component", component)
                     .put("l", popup.left).put("t", popup.top).put("r", popup.right).put("b", popup.bottom)
-                    .put("minimized", minimized).put("liveWindow", liveWindow).put("missingReads", missingReads).put("x", bubbleX).put("y", bubbleY);
+                    .put("minimized", minimized).put("liveWindow", liveWindow).put("temporarilyHidden",temporarilyHidden).put("missingReads", missingReads).put("x", bubbleX).put("y", bubbleY);
         }
     }
 
@@ -351,6 +352,34 @@ final class FreeformSession {
         target.bubbleY = Math.max(area.top, start);
     }
 
+    /** Park exact native tasks while preserving their existing recovery journal. */
+    static synchronized void temporaryVisibility(Context context,Rect area,boolean hide){
+        Map<Integer,Entry> entries=load(context);
+        if(entries==null||entries.isEmpty()||area.isEmpty())return;
+        if(!hide&&entries.values().stream().noneMatch(e->e.temporarilyHidden))return;
+        NativeTaskClient client=new NativeTaskClient(context);
+        List<NativeTaskClient.Task> tasks=client.list(false);
+        if(tasks==null)return;
+        if(!hide)java.util.Collections.reverse(tasks);
+        for(NativeTaskClient.Task task:tasks){
+            Entry e=entries.get(task.id);
+            if(e==null||!e.component.equals(task.component))continue;
+            if(hide){
+                if(e.minimized||e.liveWindow||task.display!=0||task.mode!=5||!task.visible)continue;
+                if(!task.bounds.isEmpty())e.popup.set(task.bounds);
+                e.temporarilyHidden=true;
+                if(!save(context,entries))return;
+                client.park(task,"live");
+            }else if(e.temporarilyHidden){
+                if((task.display==0&&task.mode==5&&task.visible)
+                        ||client.restoreObserved(task,fit(e.popup,popupArea(context,area),1))!=null){
+                    e.temporarilyHidden=false;
+                    if(!save(context,entries))return;
+                }
+            }
+        }
+    }
+
     @Nullable static synchronized Snapshot snapshot(Context context, Rect area, boolean normalize) {
         Map<Integer, Entry> entries = load(context);
         if (entries == null) return null;
@@ -433,6 +462,12 @@ final class FreeformSession {
         if (tasks == null) return false;
         NativeTaskClient.Task task = exact(tasks, entry);
         if (task == null) { entries.remove(id); save(context, entries); return false; }
+        if(entry.temporarilyHidden&&"restore".equals(action)){
+            NativeTaskClient.Task restored=client.restoreObserved(task,fit(entry.popup,popupArea(context,area),1));
+            if(restored==null)return false;
+            entry.temporarilyHidden=false;
+            return save(context,entries);
+        }
         // Resolve the menu selection at the next minimize or restore, not only
         // when a task ID is first registered. Existing playback is never restarted.
         if (!entry.liveWindow && FreeformMinimizeStyle.live(context)
@@ -633,7 +668,7 @@ final class FreeformSession {
                     entries.remove(entry.id);
                 continue;
             }
-            if (!entry.minimized) {
+            if (!entry.minimized&&!entry.temporarilyHidden) {
                 if (client.action("unpin", task, null)) entries.remove(entry.id);
                 continue;
             }

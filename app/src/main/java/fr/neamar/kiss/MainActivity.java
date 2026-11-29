@@ -236,6 +236,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if(android.os.Build.VERSION.SDK_INT>=35&&Intent.ACTION_MAIN.equals(getIntent().getAction())
+                &&getIntent().hasCategory(Intent.CATEGORY_HOME))
+            fr.neamar.kiss.freeform.TemporaryFloatingVisibility.restoreOnHome();
         fr.neamar.kiss.utils.LauncherCrashJournal.recordEvent("Home activity created");
         appliedUiMode = getResources().getConfiguration().uiMode;
 
@@ -764,6 +767,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
                 && intent.hasCategory(Intent.CATEGORY_HOME);
         pendingUnchangedHomeResume = false;
         if (homeIntent) {
+            if(android.os.Build.VERSION.SDK_INT>=35)
+                fr.neamar.kiss.freeform.TemporaryFloatingVisibility.restoreOnHome();
             fr.neamar.kiss.utils.LauncherCrashJournal.recordEvent("Home button delivered to launcher");
             Searcher.Type lastSearchType = SearchHandler.getInstance().getLastSearchType();
             boolean searchResultsActive = !TextUtils.isEmpty(searchEditText.getText())

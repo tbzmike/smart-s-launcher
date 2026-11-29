@@ -97,7 +97,7 @@ final class FullscreenLiveStack {
                 Card card=new Card(task,size);cards.put(task.id,card);
                 // Keep the TextureView drawable while suppressing the premature
                 // miniature flash. Reveal after the transition viewport is ready.
-                if(motionEnabled())card.container.setAlpha(.01f);
+                if(motionEnabled()&&!TemporaryFloatingVisibility.hidden())card.container.setAlpha(.01f);
                 root.addView(card.container,new FrameLayout.LayoutParams(1,1));
                 order.add(task.id);selected=task.id;changed=true;newest=card;
             }
@@ -108,7 +108,7 @@ final class FullscreenLiveStack {
         layout(changed);
         for(Card card:cards.values())if(card!=newest&&card.container.getAlpha()==.01f
                 &&card.task.id!=awaitingClose)card.container.setAlpha(1f);
-        if(newest!=null&&newest.task.id==selected&&motionEnabled()){
+        if(newest!=null&&newest.task.id==selected&&motionEnabled()&&!TemporaryFloatingVisibility.hidden()){
             pendingEnter=newest.task.id;
             final Card entering=newest;
             // Wait for a real producer frame; never animate an empty TextureView.
@@ -129,14 +129,17 @@ final class FullscreenLiveStack {
         viewport.addView(root,new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.LEFT));
         root.setContentDescription("Fullscreen live miniature card stack");
         root.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)restoreAnimated(card);});
-        root.setOnLongClickListener(v->{Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);return card!=null;});
-        root.setOnTouchListener(gesture(false));
+        BubbleMenu.install(root,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,()->{
+            Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);
+        },gesture(false));
         handle=new TextView(context);handle.setTextColor(Color.WHITE);handle.setTextSize(11);
         handle.setGravity(Gravity.CENTER);handle.setBackground(shape(0xff20342f));
         handle.setPadding(dp(4),0,dp(4),0);
         handle.setCompoundDrawablePadding(dp(3));
         handle.setContentDescription("Drag fullscreen card stack");
-        handle.setOnTouchListener(gesture(true));
+        BubbleMenu.install(handle,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,()->{
+            Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);
+        },gesture(true));
         root.addView(handle,new FrameLayout.LayoutParams(1,1));
         close=new TextView(context);close.setText("×");close.setTextColor(Color.WHITE);close.setGravity(Gravity.CENTER);
         close.setTextSize(17);close.setBackground(shape(0xff7a3035));close.setContentDescription("Close selected fullscreen app");
@@ -151,7 +154,7 @@ final class FullscreenLiveStack {
         lp.gravity=Gravity.TOP|Gravity.LEFT;lp.setFitInsetsTypes(0);lp.setTitle("Smart S fullscreen live stack");
         lp.x=clamp(saved.getInt("live-stack-x",usable.right-initialWidth-dp(4)),usable.left,usable.right-initialWidth);
         lp.y=clamp(saved.getInt("live-stack-y",usable.top+dp(4)),usable.top,usable.bottom-initialHeight);
-        try{wm.addView(viewport,lp);}catch(RuntimeException failure){root=null;viewport=null;throw failure;}
+        try{TemporaryFloatingVisibility.add(wm,viewport,lp);}catch(RuntimeException failure){root=null;viewport=null;throw failure;}
     }
     private void layout(boolean changed){
         int oldWidth=width,oldHeight=height,oldPeek=peek,oldHeader=header;
@@ -189,7 +192,7 @@ final class FullscreenLiveStack {
         FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(w,h,Gravity.TOP|Gravity.LEFT);
         p.leftMargin=x;p.topMargin=y;v.setLayoutParams(p);
     }
-    private void update(){try{if(viewport!=null)wm.updateViewLayout(viewport,lp);}catch(RuntimeException ignored){}}
+    private void update(){try{if(viewport!=null)TemporaryFloatingVisibility.update(wm,viewport,lp);}catch(RuntimeException ignored){}}
     private boolean motionBusy(){return motion!=null||awaitingRestore>=0||pendingEnter>=0||awaitingClose>=0;}
     private int stackX,stackY,stackWidth,stackHeight;
     private void expandViewport(){

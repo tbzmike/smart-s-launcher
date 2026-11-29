@@ -360,7 +360,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
                             Rect now=area();
                             lp.x=clamp(left+Math.round(dx),now.left,now.right-size);
                             lp.y=clamp(top+Math.round(dy),now.top,now.bottom-size);
-                            wm.updateViewLayout(v,lp);
+                            TemporaryFloatingVisibility.update(wm,v,lp);
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -380,7 +380,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
                 }
             }
         });
-        wm.addView(tile,lp); views.put(task.id,tile);
+        TemporaryFloatingVisibility.add(wm,tile,lp); views.put(task.id,tile);
     }
 
     private void showTarget() {
@@ -391,7 +391,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         int size=dp(72); Rect a=area();
         WindowManager.LayoutParams p=params(size,"Smart S fullscreen close target");
         p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        p.x=a.centerX()-size/2; p.y=a.bottom-size-dp(8); wm.addView(target,p);
+        p.x=a.centerX()-size/2; p.y=a.bottom-size-dp(8); TemporaryFloatingVisibility.add(wm,target,p);
     }
     private void floatingWindow(NativeTaskClient.Task task) {
         worker.execute(()->{

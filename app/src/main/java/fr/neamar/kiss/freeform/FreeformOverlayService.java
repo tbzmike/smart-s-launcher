@@ -82,6 +82,14 @@ public final class FreeformOverlayService extends Service {
     private final java.util.Map<View, android.graphics.Point> overlayOrigins = new java.util.IdentityHashMap<>();
     @Nullable private GestureRun activeGesture;
     private boolean normalizeOnRefresh = true;
+    private boolean visibilityPending=true;
+    static void temporaryVisibilityChanged(){
+        FreeformOverlayService service=active.get();
+        if(service!=null&&!service.destroyed){
+            service.visibilityPending=true;
+            service.requestRefresh();
+        }
+    }
     private final Runnable poll = this::refresh;
     private Context windowContext;
     private BubbleFolder folder;
@@ -333,10 +341,16 @@ public final class FreeformOverlayService extends Service {
         boolean normalize = normalizeOnRefresh;
         normalizeOnRefresh = false;
         final long generation=OPEN_GENERATION.get();
+        final boolean visibilityChange=visibilityPending;
+        final boolean hide=TemporaryFloatingVisibility.hidden();
+        visibilityPending=false;
         refreshing = true;
         worker.execute(() -> {
             FreeformSession.Snapshot snapshot;
-            try { snapshot = FreeformSession.snapshot(this, area, normalize); }
+            try {
+                if(visibilityChange||hide)FreeformSession.temporaryVisibility(this,area,hide);
+                snapshot = FreeformSession.snapshot(this, area, normalize);
+            }
             catch (RuntimeException failure) { snapshot = null; }
             final FreeformSession.Snapshot state = snapshot;
             main.post(() -> {
@@ -367,6 +381,7 @@ public final class FreeformOverlayService extends Service {
                     return;
                 }
                 if (screenReady && dragging == 0) render(state);
+                if(visibilityPending){requestRefresh();return;}
                 boolean visible = false;
                 for (NativeTaskClient.Task task : state.tasks) {
                     FreeformSession.Entry entry = state.entries.get(task.id);
@@ -444,7 +459,7 @@ public final class FreeformOverlayService extends Service {
     }
 
     private boolean add(View view, WindowManager.LayoutParams lp) {
-        try { wm.addView(view, lp); overlays.add(view); return true; }
+        try { TemporaryFloatingVisibility.add(wm,view, lp); overlays.add(view); return true; }
         catch (RuntimeException failure) { return false; }
     }
 
@@ -561,7 +576,7 @@ public final class FreeformOverlayService extends Service {
         for (NativeTaskClient.Task task : state.tasks) {
             FreeformSession.Entry e = state.entries.get(task.id);
             if (e != null && e.component.equals(task.component)
-                    && ((e.minimized && !e.liveWindow) || (e.liveWindow && task.display>0
+                    && ((e.temporarilyHidden && task.display>0) || (e.minimized && !e.liveWindow) || (e.liveWindow && task.display>0
                     && LiveBubbleDisplays.previewSize(task)==null))) minimized.add(task);
         }
         boolean grouped = folder != null && folder.show(minimized,area);
@@ -569,7 +584,7 @@ public final class FreeformOverlayService extends Service {
         for (NativeTaskClient.Task task : state.tasks) {
             FreeformSession.Entry entry = state.entries.get(task.id);
             if (grouped || entry == null || !entry.component.equals(task.component)) continue;
-            boolean recoverLive=entry.liveWindow && task.display>0 && LiveBubbleDisplays.previewSize(task)==null;
+            boolean recoverLive=task.display>0&&(entry.temporarilyHidden||(entry.liveWindow&&LiveBubbleDisplays.previewSize(task)==null));
             if (!recoverLive && (!entry.minimized || entry.liveWindow)) continue;
             int sameApp = 0;
             for (NativeTaskClient.Task other : state.tasks) {
@@ -686,13 +701,15 @@ public final class FreeformOverlayService extends Service {
             lp=params(dp(180),dp(300),0,0);
             lp.flags|=WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             lp.setTitle("Smart S live window "+task.id);
-            View.OnTouchListener move=localGesture(false,false);
+            View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
             icon.setOnTouchListener(move);label.setOnTouchListener(move);
             grip.setOnTouchListener(localGesture(true,false));
             texture.setOnClickListener(v->{if(miniature)operate(task,"restore",null);});
+            View.OnTouchListener miniatureGesture=BubbleMenu.miniature(texture,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    ()->operate(task,"restore",null),miniTouch);
             texture.setOnTouchListener((v,e)->{
                 if(dead||busy||stopping)return true;
-                if(miniature)return miniTouch.onTouch(v,e);
+                if(miniature)return miniatureGesture.onTouch(v,e);
                 input.offer(e,texture.getWidth(),texture.getHeight());return true;
             });
         }
@@ -721,7 +738,7 @@ public final class FreeformOverlayService extends Service {
             if(!initialized){
                 initialized=true;bounds.set(target);
                 lp.width=target.width();lp.height=target.height();lp.x=target.left;lp.y=target.top;
-                try{wm.updateViewLayout(view,lp);}catch(RuntimeException ignored){}
+                try{TemporaryFloatingVisibility.update(wm,view,lp);}catch(RuntimeException ignored){}
                 alignAfterLayout(view,lp,target);
             }else if(!bounds.equals(target)){bounds.set(target);align(view,lp,target);}
         }
@@ -855,7 +872,7 @@ public final class FreeformOverlayService extends Service {
         if (nextX == lp.x && nextY == lp.y && lp.width == target.width()
                 && lp.height == target.height()) return;
         lp.x = nextX; lp.y = nextY; lp.width = target.width(); lp.height = target.height();
-        try { wm.updateViewLayout(view, lp); } catch (RuntimeException ignored) { }
+        try { TemporaryFloatingVisibility.update(wm,view, lp); } catch (RuntimeException ignored) { }
     }
 
     private void alignAfterLayout(View view, WindowManager.LayoutParams lp, Rect target) {
@@ -1107,7 +1124,7 @@ public final class FreeformOverlayService extends Service {
         };
         if(kind==2)BubbleMenu.install(target,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 ()->operate(task,"restore",null),touch);
-        else target.setOnTouchListener(touch);
+        else target.setOnTouchListener(kind==0?TemporaryFloatingVisibility.hideHold(touch):touch);
     }
 
     private void moveBubble(NativeTaskClient.Task task, int x, int y) {

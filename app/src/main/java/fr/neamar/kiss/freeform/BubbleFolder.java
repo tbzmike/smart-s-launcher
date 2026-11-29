@@ -110,11 +110,11 @@ public final class BubbleFolder {
             anchor.y=clamp(anchor.y,area.top,area.bottom-size);
             handle.setOnClickListener(v -> { if(panel==null) expand(); else collapse(); });
             drag(handle,null);
-            wm.addView(handle,anchor);
+            TemporaryFloatingVisibility.add(wm,handle,anchor);
         } else if (different) {
             anchor.x=clamp(anchor.x,area.left,area.right-size);
             anchor.y=clamp(anchor.y,area.top,area.bottom-size);
-            wm.updateViewLayout(handle,anchor);
+            TemporaryFloatingVisibility.update(wm,handle,anchor);
         }
         handle.setText((key.equals("windows") ? "▣ " : "⇄ ") + tasks.size());
         handle.setContentDescription((key.equals("windows") ? "Floating windows" : "Fullscreen switcher") + ", " + tasks.size());
@@ -159,7 +159,7 @@ public final class BubbleFolder {
             item.setOnClickListener(v->{ collapse(); actions.open(task); });
             drag(item,task); grid.addView(item,(width-dp(8))/cols,dp(82));
         }
-        wm.addView(panel,p);
+        TemporaryFloatingVisibility.add(wm,panel,p);
         panel.setPivotX(right ? width : 0); panel.setPivotY(clamp(anchor.y-p.y+anchor.height/2,0,height));
         panel.setScaleX(.82f); panel.setScaleY(.82f); panel.setAlpha(0f);
         panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(context.getResources().getInteger(android.R.integer.config_shortAnimTime)).start();
@@ -190,7 +190,7 @@ public final class BubbleFolder {
                         if(moved && task==null){
                             anchor.x=clamp(left+Math.round(dx),area.left,area.right-anchor.width);
                             anchor.y=clamp(top+Math.round(dy),area.top,area.bottom-anchor.height);
-                            wm.updateViewLayout(handle,anchor);
+                            TemporaryFloatingVisibility.update(wm,handle,anchor);
                         }
                         if(moved && task!=null){view.setTranslationX(dx); view.setTranslationY(dy);}
                         return moved;
@@ -200,7 +200,7 @@ public final class BubbleFolder {
                         dragging=false;
                         view.setPressed(false); view.setTranslationX(0f); view.setTranslationY(0f); hideTarget();
                         if(close){
-                            if(task==null){anchor.x=left;anchor.y=top;wm.updateViewLayout(handle,anchor);}
+                            if(task==null){anchor.x=left;anchor.y=top;TemporaryFloatingVisibility.update(wm,handle,anchor);}
                             collapse(); actions.close(selected);
                         } else if(task==null) prefs.edit().putInt(key+"X",anchor.x).putInt(key+"Y",anchor.y).apply();
                         changed.run();
@@ -212,7 +212,7 @@ public final class BubbleFolder {
                 }
             }
         };
-        if(task==null) v.setOnTouchListener(new View.OnTouchListener() {
+        if(task==null) v.setOnTouchListener(TemporaryFloatingVisibility.hideHold(new View.OnTouchListener() {
             boolean moved;
             float startX, startY;
             public boolean onTouch(View view, MotionEvent event) {
@@ -227,7 +227,7 @@ public final class BubbleFolder {
                 if (action == MotionEvent.ACTION_UP && !moved) view.performClick();
                 return true;
             }
-        });
+        }));
         else BubbleMenu.install(v,type,()->{collapse();actions.floating(task);},touch);
     }
     private void showTarget(){
@@ -235,7 +235,7 @@ public final class BubbleFolder {
         target=label();target.setText("×");target.setTextSize(32);target.setBackground(background(0xff842930));
         int size=dp(72);WindowManager.LayoutParams p=params(size,size,"folder close target");
         p.x=area.centerX()-size/2;p.y=area.bottom-size-dp(8);p.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        wm.addView(target,p);
+        TemporaryFloatingVisibility.add(wm,target,p);
     }
     private void remove(View v){ if (v != null && v.getParent() != null) wm.removeViewImmediate(v); }
     private void hideTarget(){ remove(target);target=null; }
