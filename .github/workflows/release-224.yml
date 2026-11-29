@@ -3,7 +3,7 @@ name: Verify and release Smart S Launcher 3.30.224
 on:
   push:
     branches:
-      - feature/3.30.224-floating-window-surface
+      - feature/3.30.224-floating-window-motion
 
 permissions:
   contents: write

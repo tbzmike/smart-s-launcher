@@ -114,7 +114,7 @@ test -s verification-results/freeform207-evidence/restored-repeated.png
 for live in live-expanded live-miniature live-restored live-repeated live-maximized live-after-maximize live-existing-session live-existing-restored; do
   test -s "verification-results/freeform207-evidence/$live.png"
 done
-for live in fullscreen-live-one fullscreen-live-stacked fullscreen-live-swiped fullscreen-live-return; do
+for live in fullscreen-live-one fullscreen-live-stacked fullscreen-live-swiped fullscreen-live-return fullscreen-live-restored-full; do
   test -s "verification-results/freeform207-evidence/$live.png"
 done
 adb logcat -d -s SmartSFreeform220:I > verification-results/restore-latency.log

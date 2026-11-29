@@ -47,6 +47,7 @@ final class FullscreenLiveStack {
     private ValueAnimator motion;
     private Card motionCard;
     private int awaitingRestore=-1;
+    private int awaitingClose=-1;
     private int pendingEnter=-1;
     private boolean expandedViewport;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -173,7 +174,7 @@ final class FullscreenLiveStack {
         p.leftMargin=x;p.topMargin=y;v.setLayoutParams(p);
     }
     private void update(){try{if(viewport!=null)wm.updateViewLayout(viewport,lp);}catch(RuntimeException ignored){}}
-    private boolean motionBusy(){return motion!=null||awaitingRestore>=0||pendingEnter>=0;}
+    private boolean motionBusy(){return motion!=null||awaitingRestore>=0||pendingEnter>=0||awaitingClose>=0;}
     private int stackX,stackY,stackWidth,stackHeight;
     private void expandViewport(){
         stackX=lp.x;stackY=lp.y;stackWidth=lp.width;stackHeight=lp.height;
@@ -221,6 +222,7 @@ final class FullscreenLiveStack {
         // Use the existing texture and compositor transforms, never capture the
         // screen or create a second display/surface producer.
         View v=card.container;
+        v.animate().cancel();resetCard(card);
         int left=lp.x+v.getLeft(),top=lp.y+v.getTop();
         float scale=Math.min((float)usable.width()/v.getWidth(),(float)usable.height()/v.getHeight());
         float dx=usable.exactCenterX()-v.getWidth()*scale/2f-left;
@@ -276,12 +278,24 @@ final class FullscreenLiveStack {
         if(order.isEmpty())clear();else layout(true);
     }
     private void closeAnimated(Card card){
+        awaitingClose=card.task.id;
         if(!motionEnabled()){actions.close(card.task);return;}
+        card.container.animate().cancel();resetCard(card);
         card.container.animate().alpha(0f).scaleX(.9f).scaleY(.9f)
                 .setDuration(Math.min(150,FullscreenPresentation.motionDuration(context)))
                 .withEndAction(()->{
-                    resetCard(card);if(cards.get(card.task.id)==card)actions.close(card.task);
+                    if(awaitingClose==card.task.id&&cards.get(card.task.id)==card)actions.close(card.task);
                 }).start();
+    }
+    void completeClose(int id,boolean ok){
+        if(awaitingClose!=id)return;
+        awaitingClose=-1;
+        Card card=cards.get(id);
+        if(ok){removeCard(id);if(order.isEmpty()){clear();return;}
+            if(!cards.containsKey(selected))selected=order.get(order.size()-1);
+            layout(true);
+        }else resetCard(card);
+        deferred=null;deferredArea=null;changedWhileTouch=false;
     }
     private void swipeAnimated(int direction){
         Card front=cards.get(selected);
@@ -335,12 +349,13 @@ final class FullscreenLiveStack {
     }
     private void removeCard(int id){
         Card c=cards.remove(id);order.remove(Integer.valueOf(id));
+        if(awaitingClose==id)awaitingClose=-1;
         if(c!=null){c.container.animate().cancel();c.detach();if(root!=null)root.removeView(c.container);}
     }
     void clear(){
         clearEnter();
         ValueAnimator old=motion;motion=null;if(old!=null)old.cancel();
-        awaitingRestore=-1;motionCard=null;expandedViewport=false;
+        awaitingRestore=-1;awaitingClose=-1;motionCard=null;expandedViewport=false;
         touching=false;changedWhileTouch=false;deferred=null;deferredArea=null;
         for(int id:new ArrayList<>(cards.keySet()))removeCard(id);
         if(viewport!=null){try{wm.removeViewImmediate(viewport);}catch(RuntimeException ignored){}}
