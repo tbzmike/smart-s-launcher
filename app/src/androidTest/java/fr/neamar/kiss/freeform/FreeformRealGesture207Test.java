@@ -236,7 +236,6 @@ public final class FreeformRealGesture207Test {
             shell("input keyevent KEYCODE_HOME");
             dropFolder("fullscreen");
             await("bulk close removes both switcher tasks", d -> task(d)==null && !d.getJSONArray("tasks").toString().contains(second));
-            checkFullscreenLiveStack();
         } finally {
             FullscreenPresentation.set(app,previousStyle);
             if ("null".equals(previous) || previous.isEmpty()) shell("settings delete secure enabled_accessibility_services");
@@ -324,6 +323,34 @@ public final class FreeformRealGesture207Test {
         Rect remaining=stackFrame(1);
         tap(remaining.right-dp(12),remaining.top+dp(12));
         await("Remaining card closes independently",d->!d.getJSONArray("tasks").toString().contains(second));
+    }
+
+    @Test public void fullscreenLiveStackHomeSwipeAndRestore() throws Exception {
+        assertEquals("0",shell("su 0 id -u").trim());
+        SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
+        boolean previousRoot=prefs.getBoolean("root-mode",false);
+        boolean previousStyle=FullscreenPresentation.live(app);
+        String previous=shell("settings get secure enabled_accessibility_services").trim();
+        String service=app.getPackageName()+"/fr.neamar.kiss.freeform.FullscreenBubbleService";
+        String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
+        assertTrue(prefs.edit().putBoolean("root-mode",true).commit());
+        installRootTransport();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            shell("am force-stop "+PKG);
+            shell("am force-stop com.tbzmike.shortcutfixture.icebox");
+            shell("settings put secure enabled_accessibility_services "+enabled);
+            shell("input keyevent KEYCODE_HOME");
+            checkFullscreenLiveStack();
+        }finally{
+            if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
+            else shell("settings put secure enabled_accessibility_services "+previous);
+            shell("am force-stop "+PKG);
+            shell("am force-stop com.tbzmike.shortcutfixture.icebox");
+            FreeformTestTransport.install(null);
+            prefs.edit().putBoolean("root-mode",previousRoot).commit();
+            FullscreenPresentation.set(app,previousStyle);
+            ui.setRotation(UiAutomation.ROTATION_UNFREEZE);
+        }
     }
 
     private int dp(int value) { return Math.round(value * density); }
@@ -733,10 +760,11 @@ public final class FreeformRealGesture207Test {
             id = task(opened).getInt("id");
             assertEquals("New centered geometry must be verified", FreeformOverlayService.OPEN_VERIFIED,
                     FreeformOverlayService.openManaged(app, ComponentName.unflattenFromString(COMPONENT)));
-            JSONObject ready = await("centered app and attached decorations", this::attached);
+            Rect expected = FreeformGeometry.center(FreeformGeometry.contentArea(usable, dp(40)));
+            JSONObject ready = await("centered app and attached decorations", doc ->
+                    attached(doc) && FreeformGeometry.near(frame(task(doc)),expected,dp(10)));
             Rect initial = frame(task(ready));
             assertTrue("Initial popup must reserve caption space", FreeformGeometry.contentArea(usable, dp(40)).contains(initial));
-            Rect expected = FreeformGeometry.center(FreeformGeometry.contentArea(usable, dp(40)));
             assertTrue("New popup should be centered", FreeformGeometry.near(initial, expected, dp(10)));
             settledEvidence("initial.png", initial);
 

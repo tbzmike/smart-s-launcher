@@ -223,10 +223,25 @@ final class FreeformSession {
         NativeTaskClient.Task observed = restoring && register
                 ? awaitGeometry(client, id, task.component, 5, popup, tolerance(context), false)
                 : await(client, id, task.component, 5, true);
-        if (observed == null && restoring) observed = await(client, id, task.component, 5, true);
+        if (restoring && register) {
+            // A transient matching frame during launch is not enough. Repeat
+            // native placement if the final observed geometry is not centered.
+            for (int retry=0;retry<2;retry++) {
+                if (observed != null) {
+                    NativeTaskClient.Task settled=awaitGeometry(client,id,task.component,5,popup,tolerance(context),false);
+                    if (settled!=null) { observed=settled; break; }
+                    observed=null;
+                }
+                NativeTaskClient.Task current=find(client.list(false),id);
+                if(current==null||!task.component.equals(current.component)||current.display!=0||current.mode!=5)break;
+                if(client.action("resizePinned",current,popup))
+                    observed=awaitGeometry(client,id,task.component,5,popup,tolerance(context),false);
+            }
+            if(observed==null)return OpenResult.REQUESTED_UNVERIFIED;
+        } else if (observed == null && restoring) observed = await(client, id, task.component, 5, true);
         if (observed == null || observed.bounds.isEmpty()) return OpenResult.REQUESTED_UNVERIFIED;
         if (restoring && !popup.equals(observed.bounds) && client.action("resize", observed, popup)) {
-            NativeTaskClient.Task resized = await(client, id, task.component, 5, true);
+            NativeTaskClient.Task resized = awaitGeometry(client, id, task.component, 5, popup,tolerance(context),false);
             if (resized != null && !resized.bounds.isEmpty()) observed = resized;
         }
         boolean exactBounds = !restoring || (popup.equals(observed.bounds)
@@ -283,12 +298,17 @@ final class FreeformSession {
 
     @Nullable private static NativeTaskClient.Task awaitGeometry(NativeTaskClient client, int id,
             String component, int mode, Rect wanted, int tolerance, boolean fullscreen) {
-        for (int i = 0; i < 6; i++) {
+        int consecutive=0;
+        for (int i = 0; i < 8; i++) {
             if (i != 0) SystemClock.sleep(150);
             NativeTaskClient.Task task = find(client.list(), id);
-            if (task == null || task.display != 0 || !component.equals(task.component) || task.mode != mode || !task.visible) continue;
+            if (task == null || task.display != 0 || !component.equals(task.component) || task.mode != mode || !task.visible) {
+                consecutive=0; continue;
+            }
             if (fullscreen ? FreeformGeometry.fullscreen(task.frame, wanted, tolerance)
-                    : wanted.equals(task.bounds) && FreeformGeometry.near(task.frame, wanted, tolerance)) return task;
+                    : wanted.equals(task.bounds) && FreeformGeometry.near(task.frame, wanted, tolerance)) {
+                if(++consecutive>=2)return task;
+            } else consecutive=0;
         }
         return null;
     }

@@ -402,15 +402,31 @@ public final class NativeTaskBridge {
                     focus = true;
                     break;
                 case "maximize":
-                    // Fullscreen is a real existing-task launch, not a change of
-                    // logical bounds alone. The launch transition lets Shell update
-                    // the previous freeform surface crop and client configuration.
-                    transaction = newFullscreenTransaction(selected,id,0);
+                    // A fullscreen WindowState alone does not prove the compositor
+                    // removed the old freeform crop. Resize the existing task while
+                    // still freeform, then collect its mode change separately.
+                    if (mode == 5) {
+                        Object di = displayInfo(0);
+                        Rect screen = new Rect(0, 0, di.getClass().getField("logicalWidth").getInt(di),
+                                di.getClass().getField("logicalHeight").getInt(di));
+                        atm.getMethod("resizeTask", int.class, Rect.class, int.class)
+                                .invoke(service, id, screen, 3);
+                        // Allow the native resize transition to commit before changing mode.
+                        for (int attempt = 0; attempt < 12; attempt++) {
+                            Object current = exactTask(atm,service,id,component,user);
+                            if (current != null) {
+                                JSONObject row = describe(current);
+                                if (row.getInt("r")-row.getInt("l") >= screen.width()-8
+                                        && row.getInt("b")-row.getInt("t") >= screen.height()-8) break;
+                            }
+                            android.os.SystemClock.sleep(50);
+                        }
+                        android.os.SystemClock.sleep(180);
+                    }
                     hidden.invoke(transaction, token, false);
-                    // On the phone's ordinary fullscreen display, inherit its mode
-                    // as AOSP DesktopTasksController does. Explicit mode 1 can retain
-                    // a freeform organizer override. Clear the requested bounds.
                     windowMode.invoke(transaction, token, 1);
+                    transactionType.getMethod("setActivityWindowingMode",tokenType,int.class)
+                            .invoke(transaction,token,0);
                     setBounds.invoke(transaction, token, new Rect());
                     reorder.invoke(transaction, token, true);
                     focus = true;
@@ -436,7 +452,7 @@ public final class NativeTaskBridge {
             // configuration. AOSP falls back to legacy apply when no transition player exists.
             if ("minimize".equals(action) || "restore".equals(action) || "maximize".equals(action) || "resize".equals(action)) {
                 int transition = "minimize".equals(action) ? 4 /* TRANSIT_TO_BACK */
-                        : "maximize".equals(action) || ("restore".equals(action) && display == 0 && !info.getBoolean("visible")) ? 3 /* TRANSIT_TO_FRONT */
+                        : ("restore".equals(action) && display == 0 && !info.getBoolean("visible")) ? 3 /* TRANSIT_TO_FRONT */
                         : 6 /* TRANSIT_CHANGE */;
                 organizerType.getMethod("startNewTransition", int.class, transactionType)
                         .invoke(organizer, transition, transaction);
