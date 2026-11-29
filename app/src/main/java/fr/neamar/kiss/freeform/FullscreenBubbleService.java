@@ -136,8 +136,9 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     private void schedule() {
         if (stopped) return;
-        main.removeCallbacks(refresh);
-        main.postDelayed(refresh, 60);
+        // Coalesce rather than continually postponing the read when multiple
+        // live displays emit accessibility events.
+        if (!main.hasCallbacks(refresh)) main.postDelayed(refresh, 60);
     }
 
     private void readTasks() {

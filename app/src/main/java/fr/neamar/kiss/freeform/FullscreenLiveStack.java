@@ -52,6 +52,8 @@ final class FullscreenLiveStack {
     private boolean expandedViewport;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable enterTimeout;
+    private Runnable motionStartTimeout;
+    private View.OnLayoutChangeListener motionLayoutListener;
     private static final String MOTION_TAG="SmartSCardMotion";
     private TextView handle,close;
     private WindowManager.LayoutParams lp;
@@ -232,7 +234,7 @@ final class FullscreenLiveStack {
         motionCard=card;
         ValueAnimator animator=ValueAnimator.ofFloat(restoring?0f:1f,restoring?1f:0f);
         motion=animator;animator.setDuration(FullscreenPresentation.motionDuration(context));
-        animator.setInterpolator(new PathInterpolator(.2f,.8f,.2f,1f));
+        animator.setInterpolator(new PathInterpolator(.4f,0f,.2f,1f));
         final boolean[] intermediate={false};
         final int[] frames={0};
         java.util.function.Consumer<Float> transform=fraction->{
@@ -261,8 +263,34 @@ final class FullscreenLiveStack {
                 }
             }
         });
-        // The viewport must be laid out before the first animated frame.
-        viewport.postOnAnimation(()->{if(motion==animator)animator.start();});
+        // WindowManager relayout is asynchronous; a posted animation callback
+        // alone can fire while the old miniature-sized viewport is still in use.
+        final FrameLayout window=viewport;
+        Runnable start=()->{
+            if(motion!=animator||animator.isStarted())return;
+            clearMotionStart();
+            animator.start();
+        };
+        motionLayoutListener=(view,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==usable.width()&&b-t==usable.height())window.postOnAnimation(start);
+        };
+        window.addOnLayoutChangeListener(motionLayoutListener);
+        motionStartTimeout=()->{
+            if(motion!=animator)return;
+            if(window.getWidth()==usable.width()&&window.getHeight()==usable.height())start.run();
+            else {
+                clearMotionStart();motion=null;motionCard=null;resetCard(card);collapseViewport();
+                if(restoring)actions.restore(card.task);else flushDeferred();
+            }
+        };
+        main.postDelayed(motionStartTimeout,1200);
+        if(window.getWidth()==usable.width()&&window.getHeight()==usable.height())window.postOnAnimation(start);
+    }
+    private void clearMotionStart(){
+        if(motionLayoutListener!=null&&viewport!=null)viewport.removeOnLayoutChangeListener(motionLayoutListener);
+        motionLayoutListener=null;
+        if(motionStartTimeout!=null)main.removeCallbacks(motionStartTimeout);
+        motionStartTimeout=null;
     }
     void completeRestore(int id,boolean ok){
         if(awaitingRestore!=id)return;
@@ -355,7 +383,7 @@ final class FullscreenLiveStack {
         if(c!=null){c.container.animate().cancel();c.detach();if(root!=null)root.removeView(c.container);}
     }
     void clear(){
-        clearEnter();
+        clearEnter();clearMotionStart();
         ValueAnimator old=motion;motion=null;if(old!=null)old.cancel();
         awaitingRestore=-1;awaitingClose=-1;motionCard=null;expandedViewport=false;
         touching=false;changedWhileTouch=false;deferred=null;deferredArea=null;

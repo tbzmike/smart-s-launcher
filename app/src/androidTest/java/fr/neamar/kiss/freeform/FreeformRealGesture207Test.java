@@ -256,7 +256,9 @@ public final class FreeformRealGesture207Test {
     }
 
     private Rect stackFrame(int count) throws Exception {
-        long deadline=SystemClock.elapsedRealtime()+18000;
+        // The emulator may be servicing a display reparent and a GPU relayout
+        // concurrently. Require the same exact final dimensions and real pixels.
+        long deadline=SystemClock.elapsedRealtime()+30000;
         int extra=Math.min(3,count-1)*dp(12);
         int expected=Math.max(1,Math.min(dp(120),usable.width()/3))+extra;
         while(SystemClock.elapsedRealtime()<deadline){
@@ -332,6 +334,15 @@ public final class FreeformRealGesture207Test {
         shell("am start -W --windowingMode 1 -n "+second+"/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
         SystemClock.sleep(850);
         shell("input keyevent KEYCODE_HOME");
+        await("Second fullscreen task parked on its own display",d->{
+            JSONArray rows=d.getJSONArray("tasks");
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                if(second.equals(row.getString("pkg"))&&row.getInt("display")>0
+                        &&row.getInt("mode")==1&&row.getBoolean("visible"))return true;
+            }
+            return false;
+        });
         Rect two=stackFrame(2);
         livePixels("fullscreen-live-stacked.png",stackTexture(two,2,size),0xff11b8d5);
         // Swipe left on content: the next card becomes selected without task transfer.
