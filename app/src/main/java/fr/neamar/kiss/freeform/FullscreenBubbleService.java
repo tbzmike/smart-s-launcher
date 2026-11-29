@@ -121,6 +121,10 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (saved == null || stopped || event.getPackageName() == null) return;
+        // A parked app's accessibility events are not a foreground change on
+        // the phone. API 33+ supplies the originating display on the event.
+        if(event.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY
+                ||event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
         String pkg = event.getPackageName().toString();
         if (pkg.equals(lastPackage)) return;
         lastPackage = pkg;
@@ -183,16 +187,34 @@ public final class FullscreenBubbleService extends AccessibilityService {
             valid.add(key);
             live.put(t.id, t);
             if (!locked && (t.display!=0 || !(t.focused && t.visible))) {
+                // A just-launched activity can send WINDOW_STATE_CHANGED before
+                // ActivityTaskManager reports focus. Do not park that launch.
+                // A subsequent phone-display window change (e.g. Home) or an
+                // exact task switch will make it eligible again.
+                if(t.display==0 && t.pkg.equals(lastPackage))continue;
                 wanted.add(t.id);
                 boolean needsPreview=miniatureMode && t.display>0 && LiveBubbleDisplays.previewSize(t)==null;
                 if ((t.display==0 || needsPreview) && attempted.add(key)) {
                     promoting.add(key);
                     worker.execute(()->{
-                        boolean ok=new NativeTaskClient(this).park(t,miniatureMode?"fullscreen-live":"fullscreen");
+                        NativeTaskClient client=new NativeTaskClient(this);
+                        List<NativeTaskClient.Task> snapshot=client.list(false);
+                        NativeTaskClient.Task current=null;
+                        if(snapshot!=null)for(NativeTaskClient.Task row:snapshot){
+                            if(row.id==t.id&&row.component.equals(t.component)&&row.user==t.user){
+                                current=row;break;
+                            }
+                        }
+                        // Reject an obsolete queued park request if focus returned
+                        // while it waited behind another display operation.
+                        boolean foreground=current!=null&&current.display==0&&current.focused;
+                        boolean ok=current!=null&&!foreground
+                                &&client.park(current,miniatureMode?"fullscreen-live":"fullscreen");
                         main.post(()->{
                             promoting.remove(key);
+                            if(foreground)attempted.remove(key);
                             if(stopped)return;
-                            if(!ok && miniatureMode) Toast.makeText(this,"Live fullscreen preview unavailable; use its recovery icon to reopen.",Toast.LENGTH_SHORT).show();
+                            if(!ok && !foreground && miniatureMode) Toast.makeText(this,"Live fullscreen preview unavailable; use its recovery icon to reopen.",Toast.LENGTH_SHORT).show();
                             schedule();
                         });
                     });
