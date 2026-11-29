@@ -539,6 +539,18 @@ final class FreeformSession {
             // this version, without changing the user's icon-bubble preference.
             if (android.os.Build.VERSION.SDK_INT == 35) {
                 Rect previous = new Rect(entry.popup);
+                // Expand the *native freeform* surface before changing its
+                // display or mode. The old freeform crop can survive reparent
+                // even when the destination reports full logical bounds.
+                // Preserve the original popup in the recovery journal.
+                if (client.action("resize",task,area)) {
+                    NativeTaskClient.Task expanded=awaitGeometry(client,id,component,5,area,tolerance(context),false);
+                    if(expanded!=null)task=expanded;
+                    else {
+                        NativeTaskClient.Task fresh=exact(client.list(false),entry);
+                        if(fresh!=null&&fresh.display==0&&fresh.mode==5)task=fresh;
+                    }
+                }
                 entry.minimized = true;
                 if (!save(context, entries)) return false;
                 boolean parked = client.park(task, "live");

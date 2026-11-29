@@ -1,6 +1,7 @@
 package fr.neamar.kiss.ui;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -51,6 +52,8 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
     private int lastRepresentativePosition = -1;
     private final int originalListTopMargin;
     private final Runnable scheduledRefresh = this::refresh;
+    private final SharedPreferences preferences;
+    private final SharedPreferences.OnSharedPreferenceChangeListener formatListener;
 
     public HistoryDateNavigator(@NonNull MainActivity activity,
                                 @NonNull AnimatedListView list,
@@ -110,6 +113,18 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
         // This ListView had no competing OnScrollListener. Keep all scroll-derived date work here;
         // the existing KeyboardScrollHider remains attached only as an OnTouchListener.
         list.setOnScrollListener(this);
+        preferences=PreferenceManager.getDefaultSharedPreferences(activity);
+        formatListener=(p,key)->{
+            if(HistoryTimeRange.PREF_FORMAT.equals(key)){
+                lastTimeFormat="";
+                refresh();
+                // A chip width change can trigger ListView relayout. Refresh
+                // after that frame too; no worker or persistent polling.
+                list.removeCallbacks(scheduledRefresh);
+                list.postOnAnimation(scheduledRefresh);
+            }
+        };
+        preferences.registerOnSharedPreferenceChangeListener(formatListener);
         refresh();
     }
 
@@ -126,6 +141,7 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
     }
 
     public void destroy() {
+        preferences.unregisterOnSharedPreferenceChangeListener(formatListener);
         list.removeCallbacks(scheduledRefresh);
         list.setOnScrollListener(null);
         list.setVerticalScrollBarEnabled(true);

@@ -167,7 +167,12 @@ public final class VisibleHistoryTime199IntegrationTest {
                             displayed[0], displayed[1]);
                     assertTrue(prefs.edit().putString(HistoryTimeRange.PREF_FORMAT,
                             HistoryTimeRange.FORMAT_12H).commit());
-                    nav.onSurfaceChanged();
+                    // The actual preference listener must update the currently
+                    // rendered label without the test calling onSurfaceChanged.
+                    TextView time=field(nav,"timeRangeLabel");
+                    assertEquals("Time indicator remains visible after preference change",View.VISIBLE,time.getVisibility());
+                    assertTrue("Preference listener updates the existing label",time.getText().toString().contains("AM"));
+                    assertFalse(time.getText().toString().contains("10h"));
                 });
                 long deadline=android.os.SystemClock.elapsedRealtime()+3000;
                 boolean[] updated={false};
@@ -183,7 +188,13 @@ public final class VisibleHistoryTime199IntegrationTest {
                 }while(!updated[0]&&android.os.SystemClock.elapsedRealtime()<deadline);
                 scenario.onActivity(activity -> {
                     TextView time=field(navigator(activity), "timeRangeLabel");
-                    assertEquals("Time indicator must remain visible",View.VISIBLE,time.getVisibility());
+                    assertEquals("Time indicator must remain visible; adapter="+activity.adapter.getCount()
+                            +", first="+activity.list.getFirstVisiblePosition()
+                            +", children="+activity.list.getChildCount()
+                            +", list visibility="+activity.list.getVisibility()
+                            +", format="+prefs.getString(HistoryTimeRange.PREF_FORMAT,"")
+                            +", history layout="+prefs.getString("smart-history-layout","")
+                            +", search type="+SearchHandler.getInstance().getLastSearchType(),View.VISIBLE,time.getVisibility());
                     displayed[2] = time.getText().toString();
                     assertFalse("12-hour time must not keep the previous 24h text",
                             displayed[2].contains("10h"));
