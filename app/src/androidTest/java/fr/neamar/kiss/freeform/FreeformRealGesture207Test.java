@@ -293,7 +293,7 @@ public final class FreeformRealGesture207Test {
         SystemClock.sleep(850);
         shell("input keyevent KEYCODE_HOME");
         Rect two=stackFrame(2);
-        livePixels("fullscreen-live-stacked.png",stackTexture(two,2,size));
+        livePixels("fullscreen-live-stacked.png",stackTexture(two,2,size),0xff11b8d5);
         // Swipe left on content: the next card becomes selected without task transfer.
         Rect front=stackTexture(two,2,size);
         motion(MotionEvent.ACTION_DOWN,front.centerX(),front.centerY());
@@ -583,6 +583,10 @@ public final class FreeformRealGesture207Test {
     }
 
     private void livePixels(String file,Rect texture) throws Exception {
+        livePixels(file,texture,0xffbd24d6);
+    }
+
+    private void livePixels(String file,Rect texture,int expectedColor) throws Exception {
         long end=SystemClock.elapsedRealtime()+10000;
         int consecutive=0;
         while(SystemClock.elapsedRealtime()<end){
@@ -593,7 +597,9 @@ public final class FreeformRealGesture207Test {
                     int px=texture.left+texture.width()*x/100,py=texture.top+texture.height()*y/100;
                     if(px<0||py<0||px>=image.getWidth()||py>=image.getHeight())continue;
                     int pixel=image.getPixel(px,py);
-                    if(Math.abs(Color.red(pixel)-189)<25&&Math.abs(Color.green(pixel)-36)<25&&Math.abs(Color.blue(pixel)-214)<25)seen++;
+                    if(Math.abs(Color.red(pixel)-Color.red(expectedColor))<25
+                            &&Math.abs(Color.green(pixel)-Color.green(expectedColor))<25
+                            &&Math.abs(Color.blue(pixel)-Color.blue(expectedColor))<25)seen++;
                 }
                 if(seen>=8){if(++consecutive>=2){File dir=new File(app.getFilesDir(),"freeform207-evidence");
                     assertTrue(dir.isDirectory()||dir.mkdirs());try(FileOutputStream out=new FileOutputStream(new File(dir,file))){assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,out));}return;}}

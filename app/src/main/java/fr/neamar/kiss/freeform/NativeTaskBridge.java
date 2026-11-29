@@ -202,6 +202,16 @@ public final class NativeTaskBridge {
                     // only (never the phone display), then collect the exact existing
                     // task in a single destination-aware Shell transition.
                     setLiveDisplayFullscreen(destination,id);
+                    if ("parkFullscreenLive".equals(action) && display==0 && mode==1) {
+                        // A task that is already fullscreen does not need an existing-task
+                        // launch. Launching it again can retain a starting-window reveal
+                        // leash on Android 16, even after WindowState reports drawn.
+                        atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,destination);
+                        JSONObject direct=awaitFullscreenTask(atm,service,id,component,user,destination,2500);
+                        if(direct!=null){emit(new JSONObject().put("ok",true));return;}
+                        Object moved=exactTask(atm,service,id,component,user);
+                        if(moved!=null)selected=moved;
+                    }
                     Object tx=newFullscreenTransaction(selected,id,destination);
                     Object organizer=atm.getMethod("getWindowOrganizerController").invoke(service);
                     Class<?> wt=Class.forName("android.window.WindowContainerTransaction");

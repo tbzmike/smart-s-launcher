@@ -96,11 +96,15 @@ final class FullscreenLiveStack {
         close.setTextSize(17);close.setBackground(shape(0xff7a3035));close.setContentDescription("Close selected fullscreen app");
         close.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)actions.close(card.task);});
         root.addView(close,new FrameLayout.LayoutParams(1,1));
-        lp=new WindowManager.LayoutParams(1,1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        int initialWidth=Math.max(1,Math.min(dp(120),usable.width()/3));
+        int initialHeight=Math.max(1,Math.min(initialWidth*16/9,usable.height()/3))+dp(24);
+        lp=new WindowManager.LayoutParams(initialWidth,initialHeight,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         lp.gravity=Gravity.TOP|Gravity.LEFT;lp.setFitInsetsTypes(0);lp.setTitle("Smart S fullscreen live stack");
+        lp.x=clamp(saved.getInt("live-stack-x",usable.right-initialWidth-dp(4)),usable.left,usable.right-initialWidth);
+        lp.y=clamp(saved.getInt("live-stack-y",usable.top+dp(4)),usable.top,usable.bottom-initialHeight);
         try{wm.addView(root,lp);}catch(RuntimeException failure){root=null;throw failure;}
     }
     private void layout(boolean changed){
