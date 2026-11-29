@@ -380,9 +380,33 @@ public final class FreeformRealGesture207Test {
         assertMotion("expand",firstId);
         livePixels("fullscreen-live-restored-full.png",usable);
         stackFrame(1);
+        // Verify OFF with real Home and tap gestures, not just a preference.
+        FullscreenBubbleService.setMiniatureAnimationsEnabled(app,false);
+        assertEquals(0,FullscreenPresentation.motionDuration(app));
+        shell("logcat -c");
+        shell("input keyevent KEYCODE_HOME");
+        await("OFF: same task parked",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
+        Rect off=stackFrame(2);
+        livePixels("fullscreen-motion-off-miniature.png",stackTexture(off,2,size));
+        playingWhileBubbled(firstId);
+        assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        Rect offContent=stackTexture(off,2,size);
+        tap(offContent.centerX(),offContent.centerY());
+        await("OFF: exact task restores fullscreen",d->task(d)!=null&&task(d).getInt("id")==firstId
+                &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
+        livePixels("fullscreen-motion-off-restored.png",usable);
+        stackFrame(1);
+        String offLogs=shell("logcat -d -s SmartSCardMotion:I");
+        assertFalse("OFF must not start shrink animation",offLogs.contains("begin shrink task="+firstId));
+        assertFalse("OFF must not start expand animation",offLogs.contains("begin expand task="+firstId));
+        assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
+        FullscreenBubbleService.setMiniatureAnimationsEnabled(app,true);
+        assertEquals("ON restores speed after real OFF transitions",400,FullscreenPresentation.motionDuration(app));
+        shell("logcat -c");
         shell("input keyevent KEYCODE_HOME");
         Rect again=stackFrame(2);
         livePixels("fullscreen-live-return.png",stackTexture(again,2,size));
+        assertMotion("shrink",firstId);
         tap(again.right-dp(12),again.top+dp(12));
         await("Close selected card only",d->task(d)==null&&d.getJSONArray("tasks").toString().contains(second));
         Rect remaining=stackFrame(1);
@@ -703,6 +727,17 @@ public final class FreeformRealGesture207Test {
             scenario.onActivity(activity->{
                 android.widget.PopupMenu menu=new android.widget.PopupMenu(activity,new android.view.View(activity));
                 menu.inflate(fr.neamar.kiss.R.menu.menu_main);
+                android.view.MenuItem toggle=menu.getMenu().findItem(fr.neamar.kiss.R.id.miniature_transition_animations);
+                assertNotNull("Miniature animation toggle must exist in main menu",toggle);
+                assertTrue("Miniature animation toggle must be checkable",toggle.isCheckable());
+                boolean previous=FullscreenBubbleService.miniatureAnimationsEnabled(activity);
+                int previousDuration=FullscreenPresentation.motionDuration(activity);
+                assertTrue("Launcher handles animation toggle",activity.onOptionsItemSelected(toggle));
+                assertEquals(!previous,toggle.isChecked());
+                assertEquals(!previous,FullscreenBubbleService.miniatureAnimationsEnabled(activity));
+                assertTrue(activity.onOptionsItemSelected(toggle));
+                assertEquals(previous,toggle.isChecked());
+                assertEquals(previousDuration,FullscreenPresentation.motionDuration(activity));
                 android.view.MenuItem style=menu.getMenu().findItem(fr.neamar.kiss.R.id.floating_minimize_style);
                 assertNotNull("Floating window style is missing in launcher menu",style);
                 assertTrue(activity.onOptionsItemSelected(style));

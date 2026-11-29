@@ -259,6 +259,8 @@ final class FullscreenLiveStack {
         setChromeAlpha(restoring?1f:0f);
         ValueAnimator animator=ValueAnimator.ofFloat(restoring?0f:1f,restoring?1f:0f);
         motion=animator;animator.setDuration(FullscreenPresentation.motionDuration(context));
+        if(fr.neamar.kiss.BuildConfig.DEBUG)
+            android.util.Log.i(MOTION_TAG,"begin "+(restoring?"expand":"shrink")+" task="+card.task.id);
         animator.setInterpolator(new PathInterpolator(.4f,0f,.2f,1f));
         final boolean[] intermediate={false};
         final int[] frames={0};
