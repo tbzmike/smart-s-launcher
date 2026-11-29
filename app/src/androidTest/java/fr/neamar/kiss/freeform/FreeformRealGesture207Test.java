@@ -338,10 +338,10 @@ public final class FreeformRealGesture207Test {
         long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
         Rect holdContent=stackTexture(one,1,size);
         motion(MotionEvent.ACTION_DOWN,holdContent.centerX(),holdContent.centerY());
-        FloatingHoldTimes timing=FloatingHoldTimes.read(app);
-        SystemClock.sleep(timing.menuMillis()+200);
+        FloatingHoldTimes holdTiming=FloatingHoldTimes.read(app);
+        SystemClock.sleep(holdTiming.menuMillis()+200);
         switchBubble("Smart S bubble menu");
-        SystemClock.sleep(timing.hideMillis()-timing.menuMillis()+200);
+        SystemClock.sleep(holdTiming.hideMillis()-holdTiming.menuMillis()+200);
         motion(MotionEvent.ACTION_UP,holdContent.centerX(),holdContent.centerY());
         assertTrue("Five second hold hides all floating overlays",TemporaryFloatingVisibility.hidden());
         playingWhileBubbled(firstId);
