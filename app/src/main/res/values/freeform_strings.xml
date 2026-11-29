@@ -30,4 +30,8 @@
     <string name="freeform_close">Close this window</string>
     <string name="freeform_resize">Drag to resize window</string>
     <string name="freeform_restore_app">Restore %1$s, task %2$d</string>
+    <string name="fullscreen_minimize_style">Fullscreen app style</string>
+    <string name="fullscreen_style_bubbles">Fullscreen app-icon bubbles</string>
+    <string name="fullscreen_style_cards">Fullscreen live miniature cards</string>
+    <string name="fullscreen_style_hint">Press Home to minimize. Swipe cards to select; tap to reopen; drag the top handle to move.</string>
 </resources>

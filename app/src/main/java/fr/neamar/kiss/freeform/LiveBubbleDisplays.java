@@ -32,6 +32,7 @@ final class LiveBubbleDisplays {
         Lease(VirtualDisplay d,ImageReader s,String f,String c,int w,int h){display=d;surface=s;family=f;component=c;width=w;height=h;}
         void release(){try { display.release(); } finally {surface.close();}}
     }
+    private static boolean liveFamily(String family) { return "live".equals(family) || "fullscreen-live".equals(family); }
     static synchronized boolean park(Context app,NativeTaskClient client,NativeTaskClient.Task t,String family) {
         Lease existing = active.get(t.id);
         if (existing != null) {
@@ -40,7 +41,7 @@ final class LiveBubbleDisplays {
             } else {
                 int destination = existing.display.getDisplay().getDisplayId();
                 if (t.display == destination) {
-                    if ("live".equals(family) && !"live".equals(existing.family)
+                    if (liveFamily(family) && !liveFamily(existing.family)
                             && !client.moveToBubble(t,destination,family)) return false;
                     existing.family=family; existing.parked=true; existing.missingReads=0;
                     BubbleProcessPriority.hold(app,t); return true;
@@ -74,7 +75,7 @@ final class LiveBubbleDisplays {
                 catch(IllegalStateException closed){ /* Display was released. */ }
             },new Handler(buffers.getLooper()));
             VirtualDisplayConfig config=new VirtualDisplayConfig.Builder("Smart S live task "+t.id,w,h,metrics.densityDpi)
-                    .setRequestedRefreshRate("live".equals(family) ? 60f : 15f).setSurface(surface.getSurface())
+                    .setRequestedRefreshRate("live".equals(family) ? 60f : "fullscreen-live".equals(family) ? 30f : 15f).setSurface(surface.getSurface())
                     .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
                     .build();
             display=app.getSystemService(DisplayManager.class).createVirtualDisplay(config);
@@ -105,7 +106,7 @@ final class LiveBubbleDisplays {
     // Render only the selected task's own virtual display, never the phone's screen.
     static synchronized android.util.Size previewSize(NativeTaskClient.Task task) {
         Lease lease=active.get(task.id);
-        if (lease==null || !"live".equals(lease.family) || !lease.component.equals(task.component) || !lease.parked
+        if (lease==null || !liveFamily(lease.family) || !lease.component.equals(task.component) || !lease.parked
                 || task.display!=lease.display.getDisplay().getDisplayId()) return null;
         return new android.util.Size(lease.width,lease.height);
     }
@@ -174,7 +175,7 @@ final class LiveBubbleDisplays {
         stopIdleThread();
     }
     static synchronized void releaseFamily(String family){
-        for(int id:new ArrayList<>(active.keySet())) if(family.equals(active.get(id).family) || ("windows".equals(family) && "live".equals(active.get(id).family)))release(id);
+        for(int id:new ArrayList<>(active.keySet())) if(family.equals(active.get(id).family) || ("windows".equals(family) && "live".equals(active.get(id).family)) || ("fullscreen".equals(family) && "fullscreen-live".equals(active.get(id).family)))release(id);
     }
     private static void stopIdleThread(){if(active.isEmpty() && retiring == 0 && buffers!=null){buffers.quitSafely();buffers=null;}}
     private LiveBubbleDisplays(){}

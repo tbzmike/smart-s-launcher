@@ -40,6 +40,11 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private final Map<Integer, View> views = new LinkedHashMap<>();
     private final Map<Integer, NativeTaskClient.Task> live = new HashMap<>();
     private BubbleFolder folder;
+    private FullscreenLiveStack stack;
+    private SharedPreferences.OnSharedPreferenceChangeListener styleListener;
+    private android.content.BroadcastReceiver screenReceiver;
+    private boolean screenOn=true;
+    private final Set<String> promoting=new HashSet<>();
     private WindowManager wm;
     private SharedPreferences saved;
     private String lastPackage = "";
@@ -54,6 +59,10 @@ public final class FullscreenBubbleService extends AccessibilityService {
         if (list != null) for (String name : list.split(":"))
             if (new ComponentName(c, FullscreenBubbleService.class).equals(ComponentName.unflattenFromString(name))) return true;
         return false;
+    }
+
+    public static void chooseStyle(Activity activity) {
+        FullscreenPresentation.choose(activity);
     }
 
     public static void toggle(Activity activity) {
@@ -85,6 +94,27 @@ public final class FullscreenBubbleService extends AccessibilityService {
                 for (NativeTaskClient.Task t : selected) act(t,true);
             }
         }, this::schedule);
+        stack=new FullscreenLiveStack(this,wm,saved,new FullscreenLiveStack.Actions(){
+            public void restore(NativeTaskClient.Task task){act(task,false);}
+            public void close(NativeTaskClient.Task task){act(task,true);}
+            public void floating(NativeTaskClient.Task task){floatingWindow(task);}
+        });
+        styleListener=(prefs,key)->{if(FullscreenPresentation.KEY.equals(key))main.post(()->{
+            if(stopped)return;
+            attempted.clear();promoting.clear();schedule();
+        });};
+        FullscreenPresentation.preferences(this).registerOnSharedPreferenceChangeListener(styleListener);
+        screenOn=getSystemService(android.os.PowerManager.class).isInteractive();
+        screenReceiver=new android.content.BroadcastReceiver(){
+            @Override public void onReceive(Context c,Intent i){
+                screenOn=getSystemService(android.os.PowerManager.class).isInteractive();
+                if(!screenOn){stack.clear();folder.clear();for(View v:views.values())remove(v);views.clear();hideTarget();}
+                else schedule();
+            }
+        };
+        android.content.IntentFilter filter=new android.content.IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_SCREEN_ON);filter.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenReceiver,filter,Context.RECEIVER_NOT_EXPORTED);
         schedule();
     }
 
@@ -129,7 +159,8 @@ public final class FullscreenBubbleService extends AccessibilityService {
         Set<String> tracked = new HashSet<>(saved.getStringSet("tracked", Collections.emptySet()));
         Set<String> valid = new HashSet<>();
         Set<Integer> wanted = new LinkedHashSet<>();
-        boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
+        boolean locked = !screenOn || getSystemService(KeyguardManager.class).isKeyguardLocked();
+        boolean miniatureMode=FullscreenPresentation.live(this);
         Map<String,Integer> counts = new HashMap<>();
         for (NativeTaskClient.Task t : tasks)
             if (t.type==1 && t.user==NativeTaskClient.USER && !managed.contains(t.id))
@@ -149,18 +180,39 @@ public final class FullscreenBubbleService extends AccessibilityService {
             live.put(t.id, t);
             if (!locked && (t.display!=0 || !(t.focused && t.visible))) {
                 wanted.add(t.id);
-                if(t.display==0 && attempted.add(key))worker.execute(()->{
-                    new NativeTaskClient(this).park(t,"fullscreen");
-                    main.post(this::schedule);
-                });
+                boolean needsPreview=miniatureMode && t.display>0 && LiveBubbleDisplays.previewSize(t)==null;
+                if ((t.display==0 || needsPreview) && attempted.add(key)) {
+                    promoting.add(key);
+                    worker.execute(()->{
+                        boolean ok=new NativeTaskClient(this).park(t,miniatureMode?"fullscreen-live":"fullscreen");
+                        main.post(()->{
+                            promoting.remove(key);
+                            if(stopped)return;
+                            if(!ok && miniatureMode) Toast.makeText(this,"Live fullscreen preview unavailable; use its recovery icon to reopen.",Toast.LENGTH_SHORT).show();
+                            schedule();
+                        });
+                    });
+                }
             }
         }
         attempted.retainAll(valid);
         if (!valid.equals(saved.getStringSet("tracked", Collections.emptySet())))
             saved.edit().putStringSet("tracked", valid).apply();
         List<NativeTaskClient.Task> members = new ArrayList<>();
-        for (int id : wanted) members.add(live.get(id));
-        if (folder.show(members,area())) wanted.clear();
+        if(miniatureMode){
+            for(int id:new ArrayList<>(wanted)){
+                NativeTaskClient.Task t=live.get(id);
+                String key=t.id+"|"+t.component;
+                if(t.display>0 && LiveBubbleDisplays.previewSize(t)!=null){members.add(t);wanted.remove(id);}
+                else if(promoting.contains(key))wanted.remove(id);
+            }
+            stack.show(members,area());
+            folder.clear();
+        }else{
+            stack.clear();
+            for (int id : wanted) members.add(live.get(id));
+            if (folder.show(members,area())) wanted.clear();
+        }
         for (int id : new ArrayList<>(views.keySet())) if (!wanted.contains(id)) remove(views.remove(id));
         for (int id : wanted) if (!views.containsKey(id)) addBubble(live.get(id));
     }
@@ -329,6 +381,9 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private void hideTarget() { remove(target); target=null; }
     private void shutdown() {
         if (stopped) return;
+        if(styleListener!=null)FullscreenPresentation.preferences(this).unregisterOnSharedPreferenceChangeListener(styleListener);
+        if(screenReceiver!=null){unregisterReceiver(screenReceiver);screenReceiver=null;}
+        if(stack!=null)stack.clear();
         if (folder != null) folder.destroy();
         LiveBubbleDisplays.releaseFamily("fullscreen");
         stopped=true; main.removeCallbacks(refresh); hideTarget();

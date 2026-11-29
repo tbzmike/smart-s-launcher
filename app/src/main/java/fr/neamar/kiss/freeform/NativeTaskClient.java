@@ -57,7 +57,7 @@ final class NativeTaskClient {
 
     boolean moveToBubble(Task t,int display,String family) {
         if (!t.component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+") || t.user!=USER || t.type!=1) return false;
-        JSONObject r=invoke(family.equals("fullscreen")?"parkFullscreen":family.equals("live")?"parkLive":"parkPopup",
+        JSONObject r=invoke(family.equals("fullscreen")?"parkFullscreen":family.equals("fullscreen-live")?"parkFullscreenLive":family.equals("live")?"parkLive":"parkPopup",
                 " "+t.id+" "+quote(t.component)+" "+display+" 0 0 0");
         return r!=null && r.optBoolean("ok");
     }

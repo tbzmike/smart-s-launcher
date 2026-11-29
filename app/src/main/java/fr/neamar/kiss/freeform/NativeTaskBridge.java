@@ -189,13 +189,14 @@ public final class NativeTaskBridge {
             int mode = info.getInt("mode");
             if (mode != 1 && mode != 5) throw new IllegalStateException("Task is not fullscreen/freeform");
             int display = info.getInt("display");
-            if (action.equals("parkFullscreen") || action.equals("parkPopup") || action.equals("parkLive")) {
+            if (action.equals("parkFullscreen") || action.equals("parkPopup") || action.equals("parkLive") || action.equals("parkFullscreenLive")) {
+                boolean livePresentation = action.equals("parkLive") || action.equals("parkFullscreenLive");
                 int destination=Integer.parseInt(args[4]);
-                if ((display!=0 && !("parkLive".equals(action) && display==destination))
+                if ((display!=0 && !(livePresentation && display==destination))
                         || destination<=0 || !liveDisplay(destination,id)
-                        || (action.equals("parkFullscreen") && (mode!=1 || info.getBoolean("focused"))))
+                        || ((action.equals("parkFullscreen") || action.equals("parkFullscreenLive")) && (mode!=1 || (display==0 && info.getBoolean("focused")))))
                     throw new IllegalStateException("Task is not eligible for bubbling");
-                if ("parkLive".equals(action)) {
+                if (livePresentation) {
                     // The virtual display must host a fullscreen task, not a native
                     // freeform task nested inside the TextureView. Set its own policy
                     // only (never the phone display), then collect the exact existing
