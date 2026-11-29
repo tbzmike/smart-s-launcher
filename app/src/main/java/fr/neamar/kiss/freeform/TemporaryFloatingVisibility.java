@@ -13,7 +13,6 @@ import java.util.Map;
  * non-touchable windows while hidden. No new polling or background thread. */
 @RequiresApi(35)
 public final class TemporaryFloatingVisibility {
-    static final long MENU_HOLD_MS=3000, HIDE_HOLD_MS=5000;
     private static volatile boolean hidden;
     private static final Map<View,Window> windows=new IdentityHashMap<>();
     private static final class Window {
@@ -80,7 +79,7 @@ public final class TemporaryFloatingVisibility {
                         v.removeCallbacks(hold);anchor=v;fired=false;tracking=true;
                         x=e.getRawX();y=e.getRawY();
                         boolean accepted=delegate.onTouch(v,e);
-                        if(accepted)v.postDelayed(hold,HIDE_HOLD_MS);else tracking=false;
+                        if(accepted)v.postDelayed(hold,FloatingHoldTimes.read(v.getContext()).hideMillis());else tracking=false;
                         return accepted;
                     case MotionEvent.ACTION_MOVE:
                         if(Math.hypot(e.getRawX()-x,e.getRawY()-y)>ViewConfiguration.get(v.getContext()).getScaledTouchSlop()){

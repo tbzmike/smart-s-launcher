@@ -35,6 +35,7 @@ public final class SettingsOrganizer {
         order(screen, "ux-holder", 60,
                 "Experience, gestures & animations",
                 "Keyboard, gestures, visibility, tags, animations and wallpaper movement");
+        order(screen, "floating-gesture-settings", 65, null, null);
         order(screen, "importexport", 70,
                 "Backup & transfer",
                 "Import or export Smart S Launcher settings");

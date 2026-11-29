@@ -772,6 +772,23 @@
             app:summary="@string/restart_desc"
             app:title="@string/restart_name" />
     </PreferenceScreen>
+    <PreferenceScreen
+        app:key="floating-gesture-settings"
+        app:title="Floating window gestures"
+        app:summary="Adjust long-press times for floating windows, miniature live cards and bubbles">
+        <SeekBarPreference
+            app:key="floating-menu-hold-seconds"
+            app:title="Open in floating window (seconds)"
+            app:summary="Hold a miniature or bubble to show its floating-window menu."
+            app:min="1" android:max="9" app:defaultValue="3"
+            app:seekBarIncrement="1" app:showSeekBarValue="true" />
+        <SeekBarPreference
+            app:key="floating-hide-hold-seconds"
+            app:title="Hide all floating windows (seconds)"
+            app:summary="Keep holding to hide all windows and icons. Press Home to restore. Must be longer than the menu hold."
+            app:min="2" android:max="10" app:defaultValue="5"
+            app:seekBarIncrement="1" app:showSeekBarValue="true" />
+    </PreferenceScreen>
     <Preference
         app:key="rate-app"
         app:title="@string/rate_the_app" />

@@ -59,8 +59,9 @@ final class BubbleMenu {
                     startY = event.getRawY();
                     drag.onTouch(view, event);
                     view.setPressed(true);
-                    view.postDelayed(hold,TemporaryFloatingVisibility.MENU_HOLD_MS);
-                    view.postDelayed(hideHold,TemporaryFloatingVisibility.HIDE_HOLD_MS);
+                    FloatingHoldTimes timing=FloatingHoldTimes.read(view.getContext());
+                    view.postDelayed(hold,timing.menuMillis());
+                    view.postDelayed(hideHold,timing.hideMillis());
                     return true;
                 }
                 if (!tracking) return true;

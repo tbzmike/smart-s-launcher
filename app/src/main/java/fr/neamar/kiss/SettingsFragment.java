@@ -87,6 +87,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
 
         setPreferencesFromResource(R.xml.preferences, rootKey);
+        configureFloatingHoldTimes();
         addPixelLauncherCleanupPreference(rootKey);
         addAppUpdatePreferences(rootKey);
         addAutoDataPreferences(rootKey);
@@ -138,6 +139,28 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         }
 
         permissionManager = new Permission(getActivity());
+    }
+
+    private void configureFloatingHoldTimes(){
+        Preference group=findPreference("floating-gesture-settings");
+        if(group!=null)group.setVisible(Build.VERSION.SDK_INT>=35);
+        SeekBarPreference menu=findPreference(fr.neamar.kiss.freeform.FloatingHoldTimes.MENU_KEY);
+        SeekBarPreference hide=findPreference(fr.neamar.kiss.freeform.FloatingHoldTimes.HIDE_KEY);
+        if(menu==null||hide==null)return;
+        fr.neamar.kiss.freeform.FloatingHoldTimes current=
+                fr.neamar.kiss.freeform.FloatingHoldTimes.read(requireContext());
+        menu.setValue(current.menuSeconds);
+        hide.setValue(current.hideSeconds);
+        menu.setOnPreferenceChangeListener((pref,value)->validateFloatingHoldTimes((Integer)value,hide.getValue()));
+        hide.setOnPreferenceChangeListener((pref,value)->validateFloatingHoldTimes(menu.getValue(),(Integer)value));
+    }
+
+    private boolean validateFloatingHoldTimes(int menu,int hide){
+        boolean ok=fr.neamar.kiss.freeform.FloatingHoldTimes.valid(menu,hide);
+        if(!ok)android.widget.Toast.makeText(requireContext(),
+                "Hide hold must be longer than the floating menu hold. Adjust the other duration first.",
+                android.widget.Toast.LENGTH_SHORT).show();
+        return ok;
     }
 
     private void addPixelLauncherCleanupPreference(@Nullable String rootKey) {

@@ -110,7 +110,7 @@ public final class FreeformRealGesture207Test {
 
     private Rect longPressMenu(Rect bubble) throws Exception {
         motion(MotionEvent.ACTION_DOWN,bubble.centerX(),bubble.centerY());
-        SystemClock.sleep(TemporaryFloatingVisibility.MENU_HOLD_MS+260);
+        SystemClock.sleep(FloatingHoldTimes.read(app).menuMillis()+260);
         motion(MotionEvent.ACTION_UP,bubble.centerX(),bubble.centerY());
         return switchBubble("Smart S bubble menu");
     }
@@ -338,9 +338,10 @@ public final class FreeformRealGesture207Test {
         long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
         Rect holdContent=stackTexture(one,1,size);
         motion(MotionEvent.ACTION_DOWN,holdContent.centerX(),holdContent.centerY());
-        SystemClock.sleep(TemporaryFloatingVisibility.MENU_HOLD_MS+200);
+        FloatingHoldTimes timing=FloatingHoldTimes.read(app);
+        SystemClock.sleep(timing.menuMillis()+200);
         switchBubble("Smart S bubble menu");
-        SystemClock.sleep(TemporaryFloatingVisibility.HIDE_HOLD_MS-TemporaryFloatingVisibility.MENU_HOLD_MS+200);
+        SystemClock.sleep(timing.hideMillis()-timing.menuMillis()+200);
         motion(MotionEvent.ACTION_UP,holdContent.centerX(),holdContent.centerY());
         assertTrue("Five second hold hides all floating overlays",TemporaryFloatingVisibility.hidden());
         playingWhileBubbled(firstId);
@@ -435,6 +436,11 @@ public final class FreeformRealGesture207Test {
         boolean previousRoot=prefs.getBoolean("root-mode",false);
         boolean previousStyle=FullscreenPresentation.live(app);
         int previousMotion=FullscreenPresentation.motionDuration(app);
+        int oldMenu=prefs.getInt(FloatingHoldTimes.MENU_KEY,FloatingHoldTimes.DEFAULT_MENU);
+        int oldHide=prefs.getInt(FloatingHoldTimes.HIDE_KEY,FloatingHoldTimes.DEFAULT_HIDE);
+        assertTrue(FloatingHoldTimes.valid(3,5));
+        assertFalse(FloatingHoldTimes.valid(5,3));
+        assertFalse(FloatingHoldTimes.valid(3,3));
         String previous=shell("settings get secure enabled_accessibility_services").trim();
         String service=app.getPackageName()+"/fr.neamar.kiss.freeform.FullscreenBubbleService";
         String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
@@ -449,6 +455,11 @@ public final class FreeformRealGesture207Test {
             shell("am force-stop com.tbzmike.shortcutfixture.icebox");
             shell("settings put secure enabled_accessibility_services "+enabled);
             shell("input keyevent KEYCODE_HOME");
+            // Exercise both configured non-default thresholds using real touch.
+            assertTrue(prefs.edit().putInt(FloatingHoldTimes.MENU_KEY,2)
+                    .putInt(FloatingHoldTimes.HIDE_KEY,4).commit());
+            assertEquals(2000L,FloatingHoldTimes.read(app).menuMillis());
+            assertEquals(4000L,FloatingHoldTimes.read(app).hideMillis());
             checkFullscreenLiveStack();
         }finally{
             if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
@@ -459,6 +470,8 @@ public final class FreeformRealGesture207Test {
             prefs.edit().putBoolean("root-mode",previousRoot).commit();
             FullscreenPresentation.set(app,previousStyle);
             FullscreenPresentation.preferences(app).edit().putInt(FullscreenPresentation.MOTION_KEY,previousMotion).commit();
+            prefs.edit().putInt(FloatingHoldTimes.MENU_KEY,oldMenu)
+                    .putInt(FloatingHoldTimes.HIDE_KEY,oldHide).commit();
             ui.setRotation(UiAutomation.ROTATION_UNFREEZE);
         }
     }
