@@ -249,8 +249,10 @@ final class FullscreenLiveStack {
             @Override public void onAnimationEnd(Animator animation){
                 if(motion!=animator)return;
                 motion=null;
-                android.util.Log.i(MOTION_TAG,(restoring?"expand":"shrink")+" task="+card.task.id
-                        +" frames="+frames[0]+" intermediate="+intermediate[0]);
+                if (fr.neamar.kiss.BuildConfig.DEBUG) {
+                    android.util.Log.i(MOTION_TAG,(restoring?"expand":"shrink")+" task="+card.task.id
+                            +" frames="+frames[0]+" intermediate="+intermediate[0]);
+                }
                 if(restoring){
                     awaitingRestore=card.task.id;
                     actions.restore(card.task);
