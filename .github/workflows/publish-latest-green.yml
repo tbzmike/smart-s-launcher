@@ -25,7 +25,8 @@ jobs:
       !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.220-') &&
       !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.221-') &&
       !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.222-') &&
-      !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.223-')
+      !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.223-') &&
+      !startsWith(github.event.workflow_run.head_branch, 'feature/3.30.224-')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout exact tested source
