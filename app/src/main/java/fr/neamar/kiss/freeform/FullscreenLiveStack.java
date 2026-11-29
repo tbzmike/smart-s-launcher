@@ -92,6 +92,9 @@ final class FullscreenLiveStack {
             if(old==null){
                 if(root==null)create();
                 Card card=new Card(task,size);cards.put(task.id,card);
+                // Keep the TextureView drawable while suppressing the premature
+                // miniature flash. Reveal after the transition viewport is ready.
+                if(motionEnabled())card.container.setAlpha(.01f);
                 root.addView(card.container,new FrameLayout.LayoutParams(1,1));
                 order.add(task.id);selected=task.id;changed=true;newest=card;
             }
@@ -100,11 +103,15 @@ final class FullscreenLiveStack {
         if(order.isEmpty()){clear();return;}
         if(!cards.containsKey(selected)){selected=order.get(order.size()-1);changed=true;}
         layout(changed);
+        for(Card card:cards.values())if(card!=newest&&card.container.getAlpha()==.01f
+                &&card.task.id!=awaitingClose)card.container.setAlpha(1f);
         if(newest!=null&&newest.task.id==selected&&motionEnabled()){
             pendingEnter=newest.task.id;
             final Card entering=newest;
             // Wait for a real producer frame; never animate an empty TextureView.
-            enterTimeout=()->{if(pendingEnter==entering.task.id){pendingEnter=-1;enterTimeout=null;flushDeferred();}};
+            enterTimeout=()->{if(pendingEnter==entering.task.id){
+                pendingEnter=-1;enterTimeout=null;entering.container.setAlpha(1f);flushDeferred();
+            }};
             main.postDelayed(enterTimeout,1200);
         }
     }
@@ -189,10 +196,15 @@ final class FullscreenLiveStack {
         lp.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         expandedViewport=true;update();
     }
+    private void setChromeAlpha(float alpha){
+        if(handle!=null)handle.setAlpha(alpha);
+        if(close!=null)close.setAlpha(alpha);
+    }
     private void resetCard(Card card){
         if(card==null)return;
         View v=card.container;v.setScaleX(1);v.setScaleY(1);
         v.setTranslationX(0);v.setTranslationY(0);v.setAlpha(1);
+        setChromeAlpha(1f);
     }
     private void collapseViewport(){
         if(!expandedViewport||root==null)return;
@@ -208,7 +220,7 @@ final class FullscreenLiveStack {
     private void onFirstFrame(Card card){
         if(pendingEnter!=card.task.id||cards.get(card.task.id)!=card)return;
         clearEnter();
-        if(!motionEnabled()||touching||selected!=card.task.id){flushDeferred();return;}
+        if(!motionEnabled()||touching||selected!=card.task.id){card.container.setAlpha(1f);flushDeferred();return;}
         animateFullscreen(card,false);
     }
     private void restoreAnimated(Card card){
@@ -218,7 +230,7 @@ final class FullscreenLiveStack {
     }
     private void animateFullscreen(Card card,boolean restoring){
         if(root==null||card.container.getWidth()<=0||card.container.getHeight()<=0){
-            if(restoring)actions.restore(card.task);else flushDeferred();
+            if(restoring)actions.restore(card.task);else {card.container.setAlpha(1f);flushDeferred();}
             return;
         }
         // Use the existing texture and compositor transforms, never capture the
@@ -226,12 +238,18 @@ final class FullscreenLiveStack {
         View v=card.container;
         v.animate().cancel();resetCard(card);
         int left=lp.x+v.getLeft(),top=lp.y+v.getTop();
-        float scale=Math.min((float)usable.width()/v.getWidth(),(float)usable.height()/v.getHeight());
-        float dx=usable.exactCenterX()-v.getWidth()*scale/2f-left;
-        float dy=usable.exactCenterY()-v.getHeight()*scale/2f-top;
+        // Match the live content instead of including the padded border.
+        int tw=card.texture.getWidth(),th=card.texture.getHeight();
+        if(tw<=0||th<=0){tw=v.getWidth();th=v.getHeight();}
+        float scale=Math.min((float)usable.width()/tw,(float)usable.height()/th);
+        float dx=usable.exactCenterX()-(card.texture.getLeft()+tw/2f)*scale-left;
+        float dy=usable.exactCenterY()-(card.texture.getTop()+th/2f)*scale-top;
         v.setPivotX(0);v.setPivotY(0);
+        if(!restoring)v.setAlpha(.01f);
         expandViewport();
         motionCard=card;
+        v.bringToFront();
+        setChromeAlpha(restoring?1f:0f);
         ValueAnimator animator=ValueAnimator.ofFloat(restoring?0f:1f,restoring?1f:0f);
         motion=animator;animator.setDuration(FullscreenPresentation.motionDuration(context));
         animator.setInterpolator(new PathInterpolator(.4f,0f,.2f,1f));
@@ -241,8 +259,8 @@ final class FullscreenLiveStack {
             float amount=fraction;
             v.setScaleX(1+(scale-1)*amount);v.setScaleY(1+(scale-1)*amount);
             v.setTranslationX(dx*amount);v.setTranslationY(dy*amount);
+            setChromeAlpha(1f-amount);
         };
-        transform.accept(restoring?0f:1f);
         animator.addUpdateListener(a->{
             float amount=(Float)a.getAnimatedValue();transform.accept(amount);frames[0]++;
             if(amount>.02f&&amount<.98f)intermediate[0]=true;
@@ -259,7 +277,7 @@ final class FullscreenLiveStack {
                     awaitingRestore=card.task.id;
                     actions.restore(card.task);
                 }else{
-                    resetCard(card);motionCard=null;collapseViewport();flushDeferred();
+                    resetCard(card);motionCard=null;collapseViewport();layout(true);flushDeferred();
                 }
             }
         });
@@ -269,6 +287,8 @@ final class FullscreenLiveStack {
         Runnable start=()->{
             if(motion!=animator||animator.isStarted())return;
             clearMotionStart();
+            transform.accept(restoring?0f:1f);
+            v.setAlpha(1f);
             animator.start();
         };
         motionLayoutListener=(view,l,t,r,b,ol,ot,or,ob)->{
@@ -279,7 +299,7 @@ final class FullscreenLiveStack {
             if(motion!=animator)return;
             if(window.getWidth()==usable.width()&&window.getHeight()==usable.height())start.run();
             else {
-                clearMotionStart();motion=null;motionCard=null;resetCard(card);collapseViewport();
+                clearMotionStart();motion=null;motionCard=null;resetCard(card);collapseViewport();layout(true);
                 if(restoring)actions.restore(card.task);else flushDeferred();
             }
         };
@@ -301,6 +321,7 @@ final class FullscreenLiveStack {
             removeCard(id);
             if(!cards.containsKey(selected))selected=order.isEmpty()?-1:order.get(order.size()-1);
         }else resetCard(old);
+        setChromeAlpha(1f);
         collapseViewport();
         // The service will request a fresh task snapshot after handover. Any
         // deferred snapshot was captured before the transfer and is stale.

@@ -227,7 +227,7 @@ public final class NativeTaskBridge {
                                 }
                                 organizerApply(atm,service,wt,resume);
                             }
-                            emit(new JSONObject().put("ok",true));return;
+                            emit(new JSONObject().put("ok",true).put("task",direct));return;
                         }
                         Object moved=exactTask(atm,service,id,component,user);
                         if(moved!=null)selected=moved;
@@ -262,7 +262,7 @@ public final class NativeTaskBridge {
                         }
                     }
                     if(row==null)android.util.Log.e("SmartMini","Fullscreen virtual task not verified: "+id+" display "+destination);
-                    emit(new JSONObject().put("ok",row!=null));
+                    emit(new JSONObject().put("ok",row!=null).put("task",row));
                     return;
                 }
                 atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,destination);

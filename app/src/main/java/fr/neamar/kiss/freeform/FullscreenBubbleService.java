@@ -51,6 +51,8 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private boolean reading, dirty, stopped;
     private final Set<String> attempted = new HashSet<>();
     private long taskGeneration;
+    private volatile String phoneForeground="";
+    private volatile boolean screenAvailable=true;
     private final Set<String> pendingForeground = new LinkedHashSet<>();
     private TextView target;
     private final Runnable refresh = this::readTasks;
@@ -106,9 +108,11 @@ public final class FullscreenBubbleService extends AccessibilityService {
         });};
         FullscreenPresentation.preferences(this).registerOnSharedPreferenceChangeListener(styleListener);
         screenOn=getSystemService(android.os.PowerManager.class).isInteractive();
+        screenAvailable=screenOn;
         screenReceiver=new android.content.BroadcastReceiver(){
             @Override public void onReceive(Context c,Intent i){
                 screenOn=getSystemService(android.os.PowerManager.class).isInteractive();
+                screenAvailable=screenOn;
                 if(!screenOn){stack.clear();folder.clear();for(View v:views.values())remove(v);views.clear();hideTarget();}
                 else schedule();
             }
@@ -128,6 +132,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         String pkg = event.getPackageName().toString();
         if (pkg.equals(lastPackage)) return;
         lastPackage = pkg;
+        phoneForeground=pkg;
         // A fast app -> Home switch can finish before the asynchronous task read.
         // Keep the observed foreground package until a task snapshot consumes it.
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
@@ -142,7 +147,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         if (stopped) return;
         // Coalesce rather than continually postponing the read when multiple
         // live displays emit accessibility events.
-        if (!main.hasCallbacks(refresh)) main.postDelayed(refresh, 60);
+        if (!main.hasCallbacks(refresh)) main.postDelayed(refresh, 24);
     }
 
     private void readTasks() {
@@ -198,22 +203,31 @@ public final class FullscreenBubbleService extends AccessibilityService {
                     promoting.add(key);
                     worker.execute(()->{
                         NativeTaskClient client=new NativeTaskClient(this);
-                        List<NativeTaskClient.Task> snapshot=client.list(false);
-                        NativeTaskClient.Task current=null;
-                        if(snapshot!=null)for(NativeTaskClient.Task row:snapshot){
-                            if(row.id==t.id&&row.component.equals(t.component)&&row.user==t.user){
-                                current=row;break;
+                        // The native live transfer already checks exact identity and focus.
+                        NativeTaskClient.Task current=t;
+                        if(!miniatureMode){
+                            List<NativeTaskClient.Task> snapshot=client.list(false);
+                            current=null;
+                            if(snapshot!=null)for(NativeTaskClient.Task row:snapshot){
+                                if(row.id==t.id&&row.component.equals(t.component)&&row.user==t.user){
+                                    current=row;break;
+                                }
                             }
                         }
-                        // Reject an obsolete queued park request if focus returned
-                        // while it waited behind another display operation.
-                        boolean foreground=current!=null&&current.display==0&&current.focused;
-                        boolean ok=current!=null&&!foreground
+                        boolean foreground=current!=null&&current.display==0
+                                &&(current.focused||current.pkg.equals(phoneForeground));
+                        boolean ok=screenAvailable&&current!=null&&!foreground
                                 &&client.park(current,miniatureMode?"fullscreen-live":"fullscreen");
+                        final NativeTaskClient.Task preview=ok&&miniatureMode?client.parkedPreview(t):null;
                         main.post(()->{
                             promoting.remove(key);
-                            if(foreground)attempted.remove(key);
+                            if(foreground||!screenAvailable)attempted.remove(key);
                             if(stopped)return;
+                            if(preview!=null&&screenOn&&FullscreenPresentation.live(this)
+                                    &&!getSystemService(KeyguardManager.class).isKeyguardLocked()){
+                                live.put(preview.id,preview);
+                                showParkedPreviews();
+                            }
                             if(!ok && !foreground && miniatureMode) Toast.makeText(this,"Live fullscreen preview unavailable; use its recovery icon to reopen.",Toast.LENGTH_SHORT).show();
                             schedule();
                         });
@@ -246,6 +260,18 @@ public final class FullscreenBubbleService extends AccessibilityService {
         }
         for (int id : new ArrayList<>(views.keySet())) if (!wanted.contains(id)) remove(views.remove(id));
         for (int id : wanted) if (!views.containsKey(id)) addBubble(live.get(id));
+    }
+
+    private void showParkedPreviews(){
+        List<NativeTaskClient.Task> members=new ArrayList<>();
+        for(NativeTaskClient.Task row:live.values())
+            if(row.display>0&&LiveBubbleDisplays.previewSize(row)!=null)members.add(row);
+        if(members.isEmpty())return;
+        try{stack.show(members,area());}
+        catch(RuntimeException failure){
+            stack.clear();
+            android.util.Log.w("SmartMini","Immediate live preview unavailable",failure);
+        }
     }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }

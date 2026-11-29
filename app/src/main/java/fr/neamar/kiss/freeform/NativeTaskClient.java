@@ -18,6 +18,7 @@ import org.json.JSONObject;
 final class NativeTaskClient {
     static final int USER = Process.myUid() / 100000;
     private final Context app;
+    private Task observedPark;
     NativeTaskClient(Context context) { app = context.getApplicationContext(); }
 
     static final class Task {
@@ -53,13 +54,29 @@ final class NativeTaskClient {
         } catch (org.json.JSONException failure) { return null; }
     }
 
-    boolean park(Task t,String family) { return LiveBubbleDisplays.park(app,this,t,family); }
+    boolean park(Task t,String family) {
+        observedPark=null;
+        return LiveBubbleDisplays.park(app,this,t,family);
+    }
+
+    @Nullable Task parkedPreview(Task original){
+        Task row=observedPark!=null?observedPark:original;
+        return row.id==original.id&&row.user==original.user&&row.component.equals(original.component)
+                &&row.display>0&&row.mode==1&&row.visible&&LiveBubbleDisplays.previewSize(row)!=null?row:null;
+    }
 
     boolean moveToBubble(Task t,int display,String family) {
         if (!t.component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+") || t.user!=USER || t.type!=1) return false;
         JSONObject r=invoke(family.equals("fullscreen")?"parkFullscreen":family.equals("fullscreen-live")?"parkFullscreenLive":family.equals("live")?"parkLive":"parkPopup",
                 " "+t.id+" "+quote(t.component)+" "+display+" 0 0 0");
-        return r!=null && r.optBoolean("ok");
+        if(r!=null&&r.optBoolean("ok")){
+            try {
+                JSONObject row=r.optJSONObject("task");
+                if(row!=null)observedPark=new Task(row);
+            }catch(org.json.JSONException ignored){ }
+            return true;
+        }
+        return false;
     }
 
     boolean action(String action, Task task, @Nullable Rect bounds) {

@@ -320,6 +320,7 @@ public final class FreeformRealGesture207Test {
             SystemClock.sleep(150);
         }
         assertTrue("Fixture media must be playing before Home",started);
+        long homeStarted=SystemClock.elapsedRealtime();
         shell("input keyevent KEYCODE_HOME");
         await("Home parks same fullscreen app",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
         Rect one=stackFrame(1);
@@ -329,6 +330,12 @@ public final class FreeformRealGesture207Test {
         android.util.Size size=LiveBubbleDisplays.previewSize(firstTask);assertNotNull(size);
         livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
         assertMotion("shrink",firstId);
+        long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
+        File timingDir=new File(app.getFilesDir(),"freeform207-evidence");
+        assertTrue(timingDir.isDirectory()||timingDir.mkdirs());
+        try(java.io.FileWriter timing=new java.io.FileWriter(new File(timingDir,"transition-timing.txt"))){
+            timing.write("Home to verified live card (ms): "+homeToPreview+"\n");
+        }
         playingWhileBubbled(firstId);
         String second="com.tbzmike.shortcutfixture.icebox";
         shell("am start -W --windowingMode 1 -n "+second+"/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
