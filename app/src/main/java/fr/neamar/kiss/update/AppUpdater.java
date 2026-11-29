@@ -215,6 +215,13 @@ public final class AppUpdater {
                 ReleaseAsset release = fetchLatestRelease();
                 if (CHECK_GENERATION.get() != generation) return;
 
+                if (compareVersions(assetVersion(release), BuildConfig.VERSION_NAME) < 0) {
+                    String message = "Update sources returned an older version. Check again when GitHub is refreshed.";
+                    setState(app, new UpdateState(Phase.ERROR, message, 0L, 0L, 0L, "", "", "", "", "", 0L));
+                    if (userInitiated) postToast(app, message);
+                    return;
+                }
+
                 UpdateState previous = current(app);
                 if (!previous.expectedSha256.isEmpty()
                         && !previous.expectedSha256.equalsIgnoreCase(release.sha256)) {
@@ -478,7 +485,8 @@ public final class AppUpdater {
     }
 
     private static ReleaseAsset fetchLatestRelease() throws Exception {
-        Exception primaryFailure;
+        Exception primaryFailure = null;
+        ReleaseAsset primary = null;
         try {
             HttpURLConnection connection = openMetadataConnection(RELEASE_API);
             try {
@@ -486,7 +494,8 @@ public final class AppUpdater {
                 if (code < 200 || code >= 300) {
                     throw new IOException("GitHub release API returned HTTP " + code);
                 }
-                return parseGitHubLatestRelease(readAll(connection), BuildConfig.DEBUG);
+                primary = parseGitHubLatestRelease(readAll(connection), BuildConfig.DEBUG);
+                if (compareVersions(assetVersion(primary), BuildConfig.VERSION_NAME) > 0) return primary;
             } finally {
                 connection.disconnect();
             }
@@ -498,30 +507,50 @@ public final class AppUpdater {
         // though the GitHub release CDN is reachable. The signed CI workflow updates
         // this manifest only after publishing BOTH app package/signing variants.
         try {
-            HttpURLConnection connection = openMetadataConnection(CHANNEL_MANIFEST_URL);
+            HttpURLConnection connection = openMetadataConnection(CHANNEL_MANIFEST_URL, primary == null ? METADATA_CONNECT_TIMEOUT_MS : 5000);
             try {
                 int code = connection.getResponseCode();
                 if (code < 200 || code >= 300) {
                     throw new IOException("Updater manifest returned HTTP " + code);
                 }
-                return parseChannelManifest(readAll(connection), BuildConfig.DEBUG);
+                ReleaseAsset fallback = parseChannelManifest(readAll(connection), BuildConfig.DEBUG);
+                return preferNewerAsset(primary, fallback);
             } finally {
                 connection.disconnect();
             }
         } catch (Exception fallbackFailure) {
+            if (primary != null) return primary;
             IOException failure = new IOException(
                     "Both update sources unavailable. GitHub: " + safeMessage(primaryFailure)
                             + "; updater channel: " + safeMessage(fallbackFailure));
-            failure.addSuppressed(primaryFailure);
+            if (primaryFailure != null) failure.addSuppressed(primaryFailure);
             throw failure;
         }
     }
 
+    static String assetVersion(ReleaseAsset asset) {
+        String path = java.net.URI.create(asset.downloadUrl).getPath();
+        String tag = path.substring(EXPECTED_DOWNLOAD_PATH_PREFIX.length(), path.lastIndexOf('/'));
+        return tag.matches("v[0-9]+[.][0-9]+[.][0-9]+") ? normalizeVersion(tag) : "";
+    }
+
+    static ReleaseAsset preferNewerAsset(ReleaseAsset primary, ReleaseAsset fallback) {
+        if (primary == null) return fallback;
+        return compareVersions(assetVersion(fallback), assetVersion(primary)) > 0 ? fallback : primary;
+    }
+
     private static HttpURLConnection openMetadataConnection(String url) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        return openMetadataConnection(url, METADATA_CONNECT_TIMEOUT_MS);
+    }
+
+    private static HttpURLConnection openMetadataConnection(String url, int timeout) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url + "?check=" + System.currentTimeMillis()).openConnection();
         connection.setInstanceFollowRedirects(true);
-        connection.setConnectTimeout(METADATA_CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(METADATA_READ_TIMEOUT_MS);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
+        connection.setRequestProperty("Pragma", "no-cache");
+        connection.setConnectTimeout(timeout);
+        connection.setReadTimeout(Math.min(timeout, METADATA_READ_TIMEOUT_MS));
         connection.setRequestMethod("GET");
         connection.setRequestProperty("Accept", "application/vnd.github+json, application/json");
         connection.setRequestProperty("User-Agent",

@@ -83,6 +83,22 @@ class AppUpdaterTest {
     }
 
     @Test
+    void prefersNewerManifestOverStaleApiWithoutSwitchingSigningVariant() throws Exception {
+        String prefix = "https://github.com/tbzmike/smart-s-launcher/releases/download/v";
+        for (boolean debug : new boolean[]{false, true}) {
+            String name = AppUpdater.expectedReleaseAssetName(debug);
+            long size = debug ? 3971412L : 2839320L;
+            AppUpdater.ReleaseAsset stale = new AppUpdater.ReleaseAsset(name, prefix + "3.30.220/" + name, size, "a".repeat(64), "");
+            AppUpdater.ReleaseAsset current = new AppUpdater.ReleaseAsset(name, prefix + "3.30.222/" + name, size, "b".repeat(64), "");
+            assertEquals("3.30.222", AppUpdater.assetVersion(current));
+            assertEquals(current, AppUpdater.preferNewerAsset(stale, current));
+            assertEquals(current, AppUpdater.preferNewerAsset(current, stale));
+            assertEquals(current, AppUpdater.preferNewerAsset(null, current));
+            assertEquals(name, AppUpdater.preferNewerAsset(stale, current).name);
+        }
+    }
+
+    @Test
     void computesDeterministicSha256(@TempDir Path tempDir) throws Exception {
         Path file = tempDir.resolve("release.apk");
         Files.write(file, "Smart S Launcher".getBytes(StandardCharsets.UTF_8));
