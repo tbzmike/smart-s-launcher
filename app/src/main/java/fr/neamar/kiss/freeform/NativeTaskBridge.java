@@ -312,6 +312,13 @@ public final class NativeTaskBridge {
                 if (token == null) throw new IllegalStateException("Missing task token");
                 txClass.getMethod("setHidden", tokenClass, boolean.class).invoke(tx, token, false);
                 txClass.getMethod("setWindowingMode", tokenClass, int.class).invoke(tx, token, popup ? 5 : 1);
+                // Match newFullscreenTransaction and native maximize: clear an
+                // inherited child freeform override before returning fullscreen.
+                if (!popup) {
+                    txClass.getMethod("setActivityWindowingMode", tokenClass, int.class)
+                            .invoke(tx, token, 0);
+                    txClass.getMethod("reorder", tokenClass, boolean.class).invoke(tx, token, true);
+                }
                 txClass.getMethod("setBounds", tokenClass, Rect.class).invoke(tx, token, popup ? wanted : new Rect());
                 txClass.getMethod("setAlwaysOnTop", tokenClass, boolean.class).invoke(tx, token, action.endsWith("Pinned"));
                 android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
