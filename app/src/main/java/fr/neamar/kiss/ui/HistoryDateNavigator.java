@@ -48,6 +48,8 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
     private long lastStartMinute = Long.MIN_VALUE;
     private long lastEndMinute = Long.MIN_VALUE;
     private String lastTimeFormat = "";
+    // A preference changes presentation only, not the observed time range.
+    private HistoryTimeRange displayedRange;
     private boolean historyScrollbarMode;
     private int lastRepresentativePosition = -1;
     private final int originalListTopMargin;
@@ -117,11 +119,12 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
         formatListener=(p,key)->{
             if(HistoryTimeRange.PREF_FORMAT.equals(key)){
                 lastTimeFormat="";
-                refresh();
-                // A chip width change can trigger ListView relayout. Refresh
-                // after that frame too; no worker or persistent polling.
-                list.removeCallbacks(scheduledRefresh);
-                list.postOnAnimation(scheduledRefresh);
+                if(displayedRange!=null&&timeRangeLabel.getVisibility()==View.VISIBLE
+                        &&isHistorySurface()&&adapter.getCount()>0){
+                    // Do not rescan ListView children while a format change
+                    // triggers layout. Reformat the exact already displayed data.
+                    renderTimeRange(displayedRange);
+                }else refresh();
             }
         };
         preferences.registerOnSharedPreferenceChangeListener(formatListener);
@@ -129,6 +132,7 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
     }
 
     public void onDataChanged() {
+        displayedRange=null;
         lastRepresentativePosition = -1;
         lastStartMinute = Long.MIN_VALUE;
         lastEndMinute = Long.MIN_VALUE;
@@ -184,6 +188,7 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
             list.setVerticalScrollBarEnabled(!history);
         }
         if (!history || totalCount <= 0) {
+            displayedRange=null;
             lastRepresentativePosition = -1;
             sectionLabel.setVisibility(View.GONE);
             timeRangeLabel.setVisibility(View.GONE);
@@ -261,8 +266,12 @@ public final class HistoryDateNavigator implements AbsListView.OnScrollListener 
             return;
         }
 
-        String format = PreferenceManager.getDefaultSharedPreferences(activity)
-                .getString(HistoryTimeRange.PREF_FORMAT, HistoryTimeRange.FORMAT_24H_H);
+        displayedRange=timeRange;
+        renderTimeRange(timeRange);
+    }
+
+    private void renderTimeRange(HistoryTimeRange timeRange) {
+        String format = preferences.getString(HistoryTimeRange.PREF_FORMAT, HistoryTimeRange.FORMAT_24H_H);
         long startMinute = timeRange.startMinute();
         long endMinute = timeRange.endMinute();
         if (startMinute != lastStartMinute || endMinute != lastEndMinute

@@ -156,7 +156,11 @@ public final class VisibleHistoryTime199IntegrationTest {
                 Thread.sleep(450);
                 scenario.onActivity(activity -> {
                     HistoryDateNavigator nav = navigator(activity);
-                    displayed[1] = field(nav, "timeRangeLabel").getText().toString();
+                    TextView beforeFormat=field(nav,"timeRangeLabel");
+                    assertEquals("Older viewport must have a visible real time range before changing format; adapter="
+                            +activity.adapter.getCount()+", children="+activity.list.getChildCount()
+                            +", first="+activity.list.getFirstVisiblePosition(),View.VISIBLE,beforeFormat.getVisibility());
+                    displayed[1] = beforeFormat.getText().toString();
                     dates[1] = field(nav, "sectionLabel").getText().toString();
                     assertEquals("Today", dates[1]);
                     assertTrue("Second sample must show older History; got "
