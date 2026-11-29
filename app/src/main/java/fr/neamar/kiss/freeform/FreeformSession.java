@@ -210,7 +210,7 @@ final class FreeformSession {
             entry.minimized = false;
             return save(context, entries) ? OpenResult.VERIFIED : OpenResult.REQUESTED_UNVERIFIED;
         }
-        if (register && ((entry == null && FreeformMinimizeStyle.live(context))
+        if (register && (FreeformMinimizeStyle.live(context)
                 || (entry != null && entry.liveWindow && task.display == 0)))
             return startLive(context, client, task, entries, popup);
         boolean restoring = task.mode != 5 || (entry != null && entry.minimized) || !task.visible
@@ -240,9 +240,15 @@ final class FreeformSession {
 
     private static OpenResult startLive(Context context, NativeTaskClient client, NativeTaskClient.Task task,
                                         Map<Integer, Entry> entries, Rect popup) {
+        return startLive(context,client,task,entries,popup,false);
+    }
+
+    private static OpenResult startLive(Context context, NativeTaskClient client, NativeTaskClient.Task task,
+                                        Map<Integer, Entry> entries, Rect popup, boolean minimized) {
         Entry prior = entries.get(task.id);
         Entry entry = new Entry(task.id, task.component, popup);
         entry.liveWindow = true;
+        entry.minimized = minimized;
         entries.put(task.id, entry);
         if (!save(context, entries)) return OpenResult.FAILED;
         // The task is transferred only when entering this presentation mode, not
@@ -250,9 +256,16 @@ final class FreeformSession {
         if (LiveBubbleDisplays.park(context, client, task, "live"))
             return OpenResult.VERIFIED;
         NativeTaskClient.Task current = find(client.list(false), task.id);
-        if (current != null && current.display == 0 && current.component.equals(task.component)) {
-            if (prior == null) entries.remove(task.id); else entries.put(task.id, prior);
-            save(context, entries);
+        if (current != null && current.component.equals(task.component)) {
+            if (current.display == 0) {
+                if (prior == null) entries.remove(task.id); else entries.put(task.id, prior);
+                save(context, entries);
+            } else if (prior != null && prior.minimized && !prior.liveWindow
+                    && LiveBubbleDisplays.previewSize(current) == null) {
+                // An existing icon bubble remains recoverable if promotion fails.
+                entries.put(task.id,prior);
+                save(context,entries);
+            }
         }
         return OpenResult.REQUESTED_UNVERIFIED;
     }
@@ -400,6 +413,20 @@ final class FreeformSession {
         if (tasks == null) return false;
         NativeTaskClient.Task task = exact(tasks, entry);
         if (task == null) { entries.remove(id); save(context, entries); return false; }
+        // Resolve the menu selection at the next minimize or restore, not only
+        // when a task ID is first registered. Existing playback is never restarted.
+        if (!entry.liveWindow && FreeformMinimizeStyle.live(context)
+                && ("minimize".equals(action) || "restore".equals(action))) {
+            Rect saved = task.display==0 && task.mode==5 && !task.bounds.isEmpty()
+                    ? task.bounds : entry.popup;
+            return startLive(context,client,task,entries,fit(saved,popupArea(context,area),1),
+                    "minimize".equals(action))==OpenResult.VERIFIED;
+        }
+        if (entry.liveWindow && task.display > 0 && LiveBubbleDisplays.previewSize(task)==null
+                && "restore".equals(action)) {
+            return startLive(context,client,task,entries,fit(entry.popup,popupArea(context,area),1))
+                    ==OpenResult.VERIFIED;
+        }
         if (entry.liveWindow && task.display == 0 && "restore".equals(action)) {
             return startLive(context,client,task,entries,fit(entry.popup,popupArea(context,area),1))==OpenResult.VERIFIED;
         }

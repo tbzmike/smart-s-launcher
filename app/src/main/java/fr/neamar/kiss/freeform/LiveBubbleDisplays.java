@@ -39,7 +39,12 @@ final class LiveBubbleDisplays {
                 release(t.id);
             } else {
                 int destination = existing.display.getDisplay().getDisplayId();
-                if (t.display == destination) { existing.family=family; BubbleProcessPriority.hold(app,t); return true; }
+                if (t.display == destination) {
+                    if ("live".equals(family) && !"live".equals(existing.family)
+                            && !client.moveToBubble(t,destination,family)) return false;
+                    existing.family=family; existing.parked=true; existing.missingReads=0;
+                    BubbleProcessPriority.hold(app,t); return true;
+                }
                 if (t.display != 0) return false;
                 // Keep the same display container for this task's lifetime.
                 // Destroying its old display after reparent can detach the task

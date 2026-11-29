@@ -544,13 +544,17 @@ public final class FreeformOverlayService extends Service {
         java.util.List<NativeTaskClient.Task> minimized = new java.util.ArrayList<>();
         for (NativeTaskClient.Task task : state.tasks) {
             FreeformSession.Entry e = state.entries.get(task.id);
-            if (e != null && e.minimized && !e.liveWindow && e.component.equals(task.component)) minimized.add(task);
+            if (e != null && e.component.equals(task.component)
+                    && ((e.minimized && !e.liveWindow) || (e.liveWindow && task.display>0
+                    && LiveBubbleDisplays.previewSize(task)==null))) minimized.add(task);
         }
         boolean grouped = folder != null && folder.show(minimized,area);
         // Individual controls keep their existing behavior in separate mode.
         for (NativeTaskClient.Task task : state.tasks) {
             FreeformSession.Entry entry = state.entries.get(task.id);
-            if (grouped || entry == null || !entry.component.equals(task.component) || !entry.minimized || entry.liveWindow) continue;
+            if (grouped || entry == null || !entry.component.equals(task.component)) continue;
+            boolean recoverLive=entry.liveWindow && task.display>0 && LiveBubbleDisplays.previewSize(task)==null;
+            if (!recoverLive && (!entry.minimized || entry.liveWindow)) continue;
             int sameApp = 0;
             for (NativeTaskClient.Task other : state.tasks) {
                 if (task.pkg.equals(other.pkg) && state.entries.containsKey(other.id)) sameApp++;

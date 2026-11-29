@@ -589,6 +589,30 @@ public final class FreeformRealGesture207Test {
             // The close button is in the same integrated window container.
             tap(restored.right-dp(19),restored.top+dp(20));
             await("close removes only selected live task",d->task(d)==null);
+
+            // Regression: a session registered in icon mode before the preference
+            // change must not silently continue minimizing to an icon.
+            FreeformMinimizeStyle.set(app,false);
+            scenario.onActivity(activity->assertTrue(FreeformOverlayService.prepare(activity)));
+            shell("am start -W --windowingMode 5 -n "+COMPONENT);
+            id=task(await("new native task before style change",d->task(d)!=null)).getInt("id");
+            assertEquals(FreeformOverlayService.OPEN_VERIFIED,FreeformOverlayService.openManaged(app,ComponentName.unflattenFromString(COMPONENT)));
+            Rect nativeTitle=decoration(await("native window before changing style",this::attached),"title");
+            FreeformMinimizeStyle.set(app,true);
+            tap(nativeTitle.right-dp(100),nativeTitle.centerY());
+            Rect converted=liveOverlay(true);
+            NativeTaskClient.Task convertedTask=null;
+            for(NativeTaskClient.Task row:new NativeTaskClient(app).list(false))if(row.id==id)convertedTask=row;
+            assertNotNull(convertedTask);
+            android.util.Size convertedSize=LiveBubbleDisplays.previewSize(convertedTask);
+            assertNotNull("Existing task now owns a live display",convertedSize);
+            livePixels("live-existing-session.png",liveTexture(converted,true,convertedSize));
+            assertNull("No icon bubble for converted task",decoration(state(),"bubble"));
+            tap(converted.centerX(),converted.centerY());
+            Rect convertedExpanded=liveOverlay(false);
+            livePixels("live-existing-restored.png",liveTexture(convertedExpanded,false,convertedSize));
+            tap(convertedExpanded.right-dp(19),convertedExpanded.top+dp(20));
+            await("converted task closes",d->task(d)==null);
         }finally{
             try{shell("am force-stop "+PKG);}catch(IOException ignored){}
             app.stopService(new android.content.Intent(app,FreeformOverlayService.class));

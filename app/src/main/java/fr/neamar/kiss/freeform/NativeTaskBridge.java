@@ -191,7 +191,8 @@ public final class NativeTaskBridge {
             int display = info.getInt("display");
             if (action.equals("parkFullscreen") || action.equals("parkPopup") || action.equals("parkLive")) {
                 int destination=Integer.parseInt(args[4]);
-                if (display!=0 || destination<=0 || !liveDisplay(destination,id)
+                if ((display!=0 && !("parkLive".equals(action) && display==destination))
+                        || destination<=0 || !liveDisplay(destination,id)
                         || (action.equals("parkFullscreen") && (mode!=1 || info.getBoolean("focused"))))
                     throw new IllegalStateException("Task is not eligible for bubbling");
                 if ("parkLive".equals(action)) {
