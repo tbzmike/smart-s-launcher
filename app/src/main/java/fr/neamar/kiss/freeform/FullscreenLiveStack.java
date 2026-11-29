@@ -6,6 +6,9 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.view.animation.PathInterpolator;
 import android.content.Context;
+import android.content.ComponentName;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.Drawable;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -130,6 +133,8 @@ final class FullscreenLiveStack {
         root.setOnTouchListener(gesture(false));
         handle=new TextView(context);handle.setTextColor(Color.WHITE);handle.setTextSize(11);
         handle.setGravity(Gravity.CENTER);handle.setBackground(shape(0xff20342f));
+        handle.setPadding(dp(4),0,dp(4),0);
+        handle.setCompoundDrawablePadding(dp(3));
         handle.setContentDescription("Drag fullscreen card stack");
         handle.setOnTouchListener(gesture(true));
         root.addView(handle,new FrameLayout.LayoutParams(1,1));
@@ -168,6 +173,8 @@ final class FullscreenLiveStack {
             position(front.container,extra,header+extra,width,height);
             front.container.bringToFront();
             handle.setText("≡  "+(index+1)+"/"+order.size());
+            handle.setCompoundDrawablesRelative(front.icon,null,null,null);
+            handle.setContentDescription("Drag fullscreen card stack: "+front.task.pkg);
             position(handle,0,0,Math.max(1,totalW-header),header);handle.bringToFront();
             position(close,totalW-header,0,header,header);close.bringToFront();
             root.setContentDescription("Fullscreen live miniature card stack, "+(index+1)+" of "+order.size());
@@ -412,14 +419,30 @@ final class FullscreenLiveStack {
         if(viewport!=null){try{wm.removeViewImmediate(viewport);}catch(RuntimeException ignored){}}
         viewport=null;root=null;handle=null;close=null;lp=null;selected=-1;
     }
+    // One small native app icon per card, cached for its lifetime. It is
+    // drawn in the existing header, never over the live TextureView.
+    private Drawable loadCardIcon(NativeTaskClient.Task task){
+        PackageManager pm=context.getPackageManager();
+        Drawable icon=null;
+        ComponentName component=ComponentName.unflattenFromString(task.component);
+        if(component!=null)try{icon=pm.getActivityIcon(component);}
+        catch(PackageManager.NameNotFoundException ignored){ }
+        if(icon==null)try{icon=pm.getApplicationIcon(task.pkg);}
+        catch(PackageManager.NameNotFoundException ignored){ }
+        if(icon==null)icon=pm.getDefaultActivityIcon();
+        icon=icon.mutate();
+        icon.setBounds(0,0,dp(16),dp(16));
+        return icon;
+    }
     private final class Card implements TextureView.SurfaceTextureListener{
         final NativeTaskClient.Task task;final Size size;final FrameLayout container;final TextureView texture;
+        final Drawable icon;
         Surface surface;boolean hasFrame;
         private Runnable previewRetry;
         private int previewAttempts;
         private static final int MAX_PREVIEW_ATTEMPTS=3;
         Card(NativeTaskClient.Task task,Size size){
-            this.task=task;this.size=size;
+            this.task=task;this.size=size;this.icon=loadCardIcon(task);
             container=new FrameLayout(context);container.setBackground(shape(Color.BLACK));container.setPadding(dp(2),dp(2),dp(2),dp(2));
             texture=new TextureView(context);texture.setOpaque(true);texture.setSurfaceTextureListener(this);
             container.addView(texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));

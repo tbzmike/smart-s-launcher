@@ -305,6 +305,11 @@ public final class FreeformRealGesture207Test {
         boolean normalStyle=FreeformMinimizeStyle.live(app);
         FullscreenPresentation.set(app,true);
         FullscreenPresentation.preferences(app).edit().putInt(FullscreenPresentation.MOTION_KEY,400).commit();
+        FullscreenBubbleService.setMiniatureAnimationsEnabled(app,false);
+        assertEquals("Disabling animations removes transition duration",0,FullscreenPresentation.motionDuration(app));
+        assertTrue("Disabling animation does not change live card style",FullscreenPresentation.live(app));
+        FullscreenBubbleService.setMiniatureAnimationsEnabled(app,true);
+        assertEquals("Enabling animations restores preferred speed",400,FullscreenPresentation.motionDuration(app));
         shell("logcat -c");
         assertEquals("Normal floating window style remains independent",normalStyle,FreeformMinimizeStyle.live(app));
         shell("am start -W --windowingMode 1 -n "+COMPONENT);
