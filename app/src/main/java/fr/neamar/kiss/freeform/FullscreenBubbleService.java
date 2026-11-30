@@ -55,7 +55,6 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private volatile boolean screenAvailable=true;
     private final Set<String> pendingForeground = new LinkedHashSet<>();
     private TextView target;
-    private SmartFloatingSidebar sidebar;
     private final Runnable refresh = this::readTasks;
 
     static final String SWITCHER_ENABLED="fullscreen-switcher-enabled";
@@ -106,27 +105,12 @@ public final class FullscreenBubbleService extends AccessibilityService {
         activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
     }
 
-    public static void authorizeSidebar(Activity activity){
-        if(!serviceAuthorized(activity)){
-            SharedPreferences prefs=androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity);
-            if(!prefs.contains(SWITCHER_ENABLED))prefs.edit().putBoolean(SWITCHER_ENABLED,false).apply();
-            activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        }
-    }
-    static void sidebarRunningRequested(){
-        FullscreenBubbleService service=connected.get();
-        if(service!=null)service.schedule();
-    }
-
     @Override protected void onServiceConnected() {
         if (stopped) return;
         if (folder != null) { schedule(); return; }
         connected = new java.lang.ref.WeakReference<>(this);
         saved = getSharedPreferences("fullscreen-switcher-tasks", MODE_PRIVATE);
         wm = getSystemService(WindowManager.class);
-        sidebar=new SmartFloatingSidebar(this,wm);
-        sidebar.settingsVisible(launcherSettingsVisible);
-        sidebar.sync();
         folder = new BubbleFolder(this,wm,false,new BubbleFolder.Actions() {
             public void open(NativeTaskClient.Task t) { act(t,false); }
             public void floating(NativeTaskClient.Task t) { floatingWindow(t); }
@@ -150,7 +134,6 @@ public final class FullscreenBubbleService extends AccessibilityService {
             @Override public void onReceive(Context c,Intent i){
                 screenOn=getSystemService(android.os.PowerManager.class).isInteractive();
                 screenAvailable=screenOn;
-                if(sidebar!=null)sidebar.sync();
                 if(!screenOn){stack.clear();folder.clear();for(View v:views.values())remove(v);views.clear();hideTarget();}
                 else schedule();
             }
@@ -175,7 +158,6 @@ public final class FullscreenBubbleService extends AccessibilityService {
         if(event.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY
                 ||event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
         String pkg = event.getPackageName().toString();
-        if(sidebar!=null)sidebar.sync();
         // Home is also reported by the existing accessibility observer on ROMs
         // which bring the launcher to front without redelivering its HOME intent.
         if(pkg.equals(getPackageName())&&fr.neamar.kiss.MainActivity.class.getName().contentEquals(
@@ -196,7 +178,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     private void schedule() {
         if (stopped) return;
-        if(!switcherEnabled(this)&&!needsRecovery()&&(sidebar==null||!sidebar.wantsRunningTasks()))return;
+        if(!switcherEnabled(this)&&!needsRecovery())return;
         // Coalesce rather than continually postponing the read when multiple
         // live displays emit accessibility events.
         if (!main.hasCallbacks(refresh)) main.postDelayed(refresh, 24);
@@ -207,7 +189,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
     }
     private void readTasks() {
         if (reading) { dirty = true; return; }
-        if(!switcherEnabled(this)&&!needsRecovery()&&(sidebar==null||!sidebar.wantsRunningTasks()))return;
+        if(!switcherEnabled(this)&&!needsRecovery())return;
         reading = true;
         final long generation=taskGeneration;
         worker.execute(() -> {
@@ -224,7 +206,6 @@ public final class FullscreenBubbleService extends AccessibilityService {
     }
 
     private void render(List<NativeTaskClient.Task> tasks, Set<Integer> managed) {
-        if(sidebar!=null)sidebar.updateTasks(tasks);
         boolean switcher=switcherEnabled(this);
         live.clear();
         Set<String> tracked = new HashSet<>(saved.getStringSet("tracked", Collections.emptySet()));
@@ -509,23 +490,8 @@ public final class FullscreenBubbleService extends AccessibilityService {
     }
     private void remove(View v) { if (v != null && v.getParent() != null) try{wm.removeViewImmediate(v);}catch(RuntimeException ignored){} }
     private void hideTarget() { remove(target); target=null; }
-    private static boolean launcherSettingsVisible;
-    public static void sidebarSettingsVisible(boolean visible){
-        launcherSettingsVisible=visible;
-        FullscreenBubbleService service=connected.get();
-        if(service!=null&&service.sidebar!=null)service.sidebar.settingsVisible(visible);
-    }
-    static void sidebarVisibilityChanged(){
-        FullscreenBubbleService service=connected.get();
-        if(service!=null && service.sidebar!=null)service.sidebar.sync();
-    }
-    @Override public void onConfigurationChanged(android.content.res.Configuration config){
-        super.onConfigurationChanged(config);
-        if(sidebar!=null)sidebar.relayout();
-    }
     private void shutdown() {
         if (stopped) return;
-        if(sidebar!=null){sidebar.destroy();sidebar=null;}
         if(styleListener!=null)FullscreenPresentation.preferences(this).unregisterOnSharedPreferenceChangeListener(styleListener);
         if(screenReceiver!=null){unregisterReceiver(screenReceiver);screenReceiver=null;}
         if(stack!=null)stack.clear();

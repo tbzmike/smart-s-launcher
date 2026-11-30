@@ -36,7 +36,45 @@ import java.util.*;
  /** Main-thread overlay owned by the existing accessibility service. Only an open panel
   * holds rows; the existing provider pool provides the indexed snapshot on demand. */
 @RequiresApi(35)
-final class SmartFloatingSidebar {
+public final class SmartFloatingSidebar {
+    private static SmartFloatingSidebar instance;
+
+    public static void install(Context app) {
+        if (instance != null) return;
+        Context window = FreeformOverlayService.overlayContext(app);
+        instance = new SmartFloatingSidebar(window, window.getSystemService(WindowManager.class));
+        android.content.IntentFilter filter = new android.content.IntentFilter();
+        filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
+        filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+        filter.addAction(android.content.Intent.ACTION_USER_PRESENT);
+        filter.addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED);
+        app.registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, android.content.Intent event) {
+                if (android.content.Intent.ACTION_CONFIGURATION_CHANGED.equals(event.getAction())) instance.relayout();
+                else refreshHandle();
+            }
+        }, filter, Context.RECEIVER_NOT_EXPORTED);
+        refreshHandle();
+    }
+
+    public static void setSettingsVisible(boolean visible) {
+        if (instance != null) instance.settingsVisible(visible);
+    }
+
+    static void refreshHandle() {
+        if (instance != null) instance.sync();
+    }
+
+    private void requestRunningTasks() {
+        final int request = generation;
+        android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+            List<NativeTaskClient.Task> tasks = new NativeTaskClient(context).list(false);
+            main.post(() -> {
+                if (generation == request && wantsRunningTasks() && tasks != null) updateTasks(tasks);
+            });
+        });
+    }
+
     private final Context context;
     private final WindowManager wm;
      private final SharedPreferences prefs;
@@ -125,7 +163,7 @@ final class SmartFloatingSidebar {
         if(!focus)flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
         else flags|=WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(width,height,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,flags,PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,flags,PixelFormat.TRANSLUCENT);
         p.setTitle(title);p.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         return p;
     }
@@ -164,7 +202,7 @@ final class SmartFloatingSidebar {
             tabsByName.put(name,tab);
             tab.setOnClickListener(v->{if(section.equals(name))return;rememberScroll();section=name;
                 prefs.edit().putString("sidebar-last-category",section).apply();filter();restoreScroll();paintTabs();
-                if(wantsRunningTasks())FullscreenBubbleService.sidebarRunningRequested();});
+                if(wantsRunningTasks())requestRunningTasks();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(42),1));
         }root.addView(tabs);paintTabs();
         TextView empty=new TextView(context);empty.setText("Loading installed apps…");empty.setTextColor(Color.WHITE);empty.setPadding(dp(8),dp(8),dp(8),dp(8));root.addView(empty);
@@ -199,7 +237,7 @@ final class SmartFloatingSidebar {
         WindowManager.LayoutParams p=params(Math.min(dp(300),bounds.width()*3/4),Math.min(dp(520),bounds.height()*2/3),true,"Smart S floating app sidebar");
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
         try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();
-            if(wantsRunningTasks())FullscreenBubbleService.sidebarRunningRequested();}
+            if(wantsRunningTasks())requestRunningTasks();}
         catch(RuntimeException failure){adapter=null;return;}
         // Reuse Android's existing provider loader pool, rather than blocking the native
         // task/gesture worker with PackageManager and catalog queries.

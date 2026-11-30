@@ -154,6 +154,8 @@ public class KissApplication extends Application {
     public void onCreate() {
         super.onCreate();
         LauncherCrashJournal.install(this);
+        if (android.os.Build.VERSION.SDK_INT >= 35)
+            initializeOptional("floating sidebar", () -> fr.neamar.kiss.freeform.SmartFloatingSidebar.install(this));
         initializeOptional("screen-off receiver", () -> PixelLauncherScreenOffReceiver.register(this));
         initializeOptional("Auto Data screen/power controls",
                 () -> fr.neamar.kiss.power.AutoDataController.install(this));

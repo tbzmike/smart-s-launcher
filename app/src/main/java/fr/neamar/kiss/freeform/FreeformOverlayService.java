@@ -247,7 +247,7 @@ public final class FreeformOverlayService extends Service {
         catch (RuntimeException ignored) { /* The journal is retained for the next explicit launch. */ }
     }
 
-    private static Context overlayContext(Context context) {
+    static Context overlayContext(Context context) {
         DisplayManager dm = context.getSystemService(DisplayManager.class);
         Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
         if (display == null) throw new IllegalStateException("No default display");
@@ -431,11 +431,12 @@ public final class FreeformOverlayService extends Service {
                 }
                 if (state == null) {
                     if(visibilityChange)visibilityPending=true;
-                    // No stale control may operate after a failed identity query.
-                    removeOverlays();
-                    later(6000);
+                    // Commands recheck task identity. Tolerate a single transient read failure.
+                    if (++failedSnapshots >= 2) removeOverlays();
+                    later(failedSnapshots == 1 ? 300 : 1800);
                     return;
                 }
+                failedSnapshots = 0;
                 if (state.entries.isEmpty()) {
                     // An empty read started before a new launch must never stop
                     // the service or remove its newly registered decorations.
@@ -577,6 +578,22 @@ public final class FreeformOverlayService extends Service {
         return button;
     }
 
+    private int failedSnapshots;
+    private final java.util.List<Occluder> occluders = new ArrayList<>();
+
+    private static final class Occluder {
+        final int order;
+        final boolean focused;
+        final Rect frame;
+        final Rect caption;
+        Occluder(int order, boolean focused, Rect frame, Rect caption) {
+            this.order = order;
+            this.focused = focused;
+            this.frame = frame;
+            this.caption = caption;
+        }
+    }
+
     private void render(FreeformSession.Snapshot state) {
         if (destroyed || stopping || !screenReady || wm == null || dragging > 0) return;
         Rect area;
@@ -606,9 +623,20 @@ public final class FreeformOverlayService extends Service {
                     .append(e.minimized).append(':').append(e.liveWindow).append(':').append(e.bubbleX).append(':').append(e.bubbleY);
         }
         String next = key.toString();
-        if (next.equals(signature)) return;
+        if (next.equals(signature) && overlays.stream().allMatch(View::isAttachedToWindow)) return;
         removeWindowControls();
         signature = next;
+        occluders.clear();
+        for (int i = 0; i < state.tasks.size(); i++) {
+            NativeTaskClient.Task t = state.tasks.get(i);
+            if (t.display != 0 || !t.visible || t.mode != 5) continue;
+            Rect frame = new Rect(t.frame.isEmpty() ? t.bounds : t.frame);
+            if (!frame.intersect(area)) continue;
+            FreeformSession.Entry owner = state.entries.get(t.id);
+            Rect caption = owner != null && !owner.minimized && owner.component.equals(t.component)
+                    ? FreeformGeometry.caption(frame, area, dp(40)) : new Rect();
+            occluders.add(new Occluder(i, t.focused, frame, caption));
+        }
         boolean ok = true;
         int bubbleIndex = 0;
         // Back-to-front order keeps controls available for each visible managed app.
@@ -660,9 +688,8 @@ public final class FreeformOverlayService extends Service {
             ok &= addBubble(task, entry, area, bubbleIndex++, sameApp > 1);
         }
         if (!ok) {
-            removeOverlays();
-            Toast.makeText(this, R.string.freeform_control_failed, Toast.LENGTH_LONG).show();
-            stopAndRestore();
+            // Retry the missing attachment on the next snapshot. Retain working windows.
+            signature = "";
         }
     }
 
@@ -865,8 +892,63 @@ public final class FreeformOverlayService extends Service {
         final java.util.List<View> borders = new java.util.ArrayList<>();
         int order;
         boolean focused;
-        View title, corner;
+        FrameLayout title, corner;
         WindowManager.LayoutParams titleParams, cornerParams;
+    }
+
+    private void subtractFrontWindows(android.graphics.Region visible, Decoration current) {
+        for (Occluder other : occluders) {
+            if (current.focused || other.order == current.order || (!other.focused && other.order > current.order)) continue;
+            visible.op(other.frame, android.graphics.Region.Op.DIFFERENCE);
+            visible.op(other.caption, android.graphics.Region.Op.DIFFERENCE);
+        }
+    }
+
+    // Crop the actual input window along with its pixels. The exposed drag area remains usable.
+    private Rect exposedControl(Rect target, Decoration owner) {
+        android.graphics.Region region = new android.graphics.Region(target);
+        subtractFrontWindows(region, owner);
+        return largestExposedPart(region);
+    }
+
+    static Rect largestExposedPart(android.graphics.Region region) {
+        android.graphics.RegionIterator pieces = new android.graphics.RegionIterator(region);
+        Rect piece = new Rect(), largest = new Rect();
+        while (pieces.next(piece)) {
+            if ((long) piece.width() * piece.height() > (long) largest.width() * largest.height())
+                largest.set(piece);
+        }
+        return largest;
+    }
+
+    private void positionControl(FrameLayout host, WindowManager.LayoutParams lp, Rect target, Decoration owner) {
+        Rect exposed = exposedControl(target, owner);
+        if (exposed.isEmpty()) {
+            host.setVisibility(View.INVISIBLE);
+            return;
+        }
+        host.setVisibility(View.VISIBLE);
+        View content = host.getChildAt(0);
+        FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) content.getLayoutParams();
+        if (layout.width != target.width() || layout.height != target.height()) {
+            layout.width = target.width();
+            layout.height = target.height();
+            content.setLayoutParams(layout);
+        }
+        content.setTranslationX(target.left - exposed.left);
+        content.setTranslationY(target.top - exposed.top);
+        if (host.isAttachedToWindow()) align(host, lp, exposed);
+        else {
+            lp.x = exposed.left; lp.y = exposed.top;
+            lp.width = exposed.width(); lp.height = exposed.height();
+        }
+    }
+
+    @SuppressLint("RtlHardcoded") // Task coordinates are in physical screen space.
+    private FrameLayout controlHost(View content, Rect size) {
+        FrameLayout host = new FrameLayout(windowContext);
+        host.addView(content, new FrameLayout.LayoutParams(size.width(), size.height(), Gravity.TOP | Gravity.LEFT));
+        return host;
     }
 
     // Draw only exposed edges. Separate thin, non-touchable strips keep the app interior clear.
@@ -884,10 +966,7 @@ public final class FreeformOverlayService extends Service {
             int used = 0;
             for (int edge = 0; edge < edges.length; edge++) {
                 android.graphics.Region visible = new android.graphics.Region(edges[edge]);
-                for (Decoration other : decorations.values()) {
-                    if (other != current && !current.focused && (other.focused || other.order < current.order))
-                        visible.op(other.frame, android.graphics.Region.Op.DIFFERENCE);
-                }
+                subtractFrontWindows(visible, current);
                 android.graphics.RegionIterator pieces = new android.graphics.RegionIterator(visible);
                 Rect part = new Rect();
                 while (pieces.next(part)) {
@@ -968,9 +1047,17 @@ public final class FreeformOverlayService extends Service {
         Rect shown = new Rect(frame);
         if (!shown.intersect(area)) return;
         decor.frame.set(shown);
+        for (Occluder occluder : occluders) {
+            if (occluder.order == decor.order) {
+                occluder.frame.set(shown);
+                occluder.caption.set(FreeformGeometry.caption(shown, area, dp(40)));
+            }
+        }
         updateBorders();
-        align(decor.title, decor.titleParams, FreeformGeometry.caption(shown, area, dp(40)));
-        align(decor.corner, decor.cornerParams, FreeformGeometry.corner(shown, dp(30)));
+        for (Decoration d : decorations.values()) {
+            positionControl(d.title, d.titleParams, FreeformGeometry.caption(d.frame, area, dp(40)), d);
+            positionControl(d.corner, d.cornerParams, FreeformGeometry.corner(d.frame, dp(30)), d);
+        }
     }
 
     private boolean addFullscreenRestore(NativeTaskClient.Task task, Rect area) {
@@ -1024,9 +1111,11 @@ public final class FreeformOverlayService extends Service {
                 new LinearLayout.LayoutParams(buttonWidth, title.height()));
         bar.addView(control("×", R.string.freeform_close, () -> operate(task, "close", null)),
                 new LinearLayout.LayoutParams(buttonWidth, title.height()));
-        decor.title = bar; decor.titleParams = lp;
-        boolean added = add(bar, lp);
-        if (added) alignAfterLayout(bar, lp, title);
+        FrameLayout host = controlHost(bar, title);
+        decor.title = host; decor.titleParams = lp;
+        positionControl(host, lp, title, decor);
+        boolean added = add(host, lp);
+        if (added && host.getVisibility() == View.VISIBLE) alignAfterLayout(host, lp, exposedControl(title, decor));
         return added;
     }
 
@@ -1037,9 +1126,11 @@ public final class FreeformOverlayService extends Service {
         WindowManager.LayoutParams lp = params(handle.width(), handle.height(), handle.left, handle.top);
         lp.setTitle("Smart S freeform corner " + task.id);
         drag(view, view, lp, task, area, 1);
-        decor.corner = view; decor.cornerParams = lp;
-        boolean added = add(view, lp);
-        if (added) alignAfterLayout(view, lp, handle);
+        FrameLayout host = controlHost(view, handle);
+        decor.corner = host; decor.cornerParams = lp;
+        positionControl(host, lp, handle, decor);
+        boolean added = add(host, lp);
+        if (added && host.getVisibility() == View.VISIBLE) alignAfterLayout(host, lp, exposedControl(handle, decor));
         return added;
     }
 

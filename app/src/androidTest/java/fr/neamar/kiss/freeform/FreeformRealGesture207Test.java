@@ -530,9 +530,7 @@ public final class FreeformRealGesture207Test {
         do{
             instrumentation.runOnMainSync(()->{
                 try{
-                    java.lang.ref.WeakReference<?> ref=(java.lang.ref.WeakReference<?>)fieldValue(FullscreenBubbleService.class,"connected");
-                    Object service=ref.get();if(service==null)return;
-                    Object sidebar=fieldValue(service,"sidebar");if(sidebar==null)return;
+                    Object sidebar=fieldValue(SmartFloatingSidebar.class,"instance");if(sidebar==null)return;
                     android.view.View panel=(android.view.View)fieldValue(sidebar,"panel");if(panel==null)return;
                     android.widget.EditText search=child(panel,android.widget.EditText.class);
                     android.widget.ListView list=child(panel,android.widget.ListView.class);
@@ -566,6 +564,15 @@ public final class FreeformRealGesture207Test {
         Rect r=target.get();tap(r.centerX(),r.centerY());
     }
 
+    @Test public void overlappingAppLeavesOnlyExposedCaptionTouchable() {
+        Rect backTitle = new Rect(24, 409, 542, 469);
+        android.graphics.Region exposed = new android.graphics.Region(backTitle);
+        exposed.op(new Rect(87, 237, 604, 1326), android.graphics.Region.Op.DIFFERENCE);
+        assertEquals(new Rect(24, 409, 87, 469), FreeformOverlayService.largestExposedPart(exposed));
+        exposed.setEmpty();
+        assertTrue(FreeformOverlayService.largestExposedPart(exposed).isEmpty());
+    }
+
     @Test public void sidebarOpensExistingAppFromAnotherAppWithoutDuplicatingTask() throws Exception {
         assertEquals("0",shell("su 0 id -u").trim());
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
@@ -579,7 +586,7 @@ public final class FreeformRealGesture207Test {
         boolean oldSearch=prefs.getBoolean("smart-sidebar-search",true),oldClose=prefs.getBoolean("smart-sidebar-autoclose",true);
         String previous=shell("settings get secure enabled_accessibility_services").trim();
         String service=app.getPackageName()+"/fr.neamar.kiss.freeform.FullscreenBubbleService";
-        String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
+        String enabled=java.util.Arrays.stream(previous.split(":")).filter(value -> !value.equals(service) && !value.equals("null")).collect(java.util.stream.Collectors.joining(":"));
         android.accessibilityservice.AccessibilityServiceInfo uiInfo=ui.getServiceInfo();
         int priorFlags=uiInfo.flags;
         uiInfo.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
@@ -622,9 +629,10 @@ public final class FreeformRealGesture207Test {
             int originalId=task(await("existing fixture app",d->task(d)!=null&&task(d).getBoolean("focused"))).getInt("id");
             // The sidebar must be reachable from a different foreground app, not only Home.
             shell("am start -W -a android.settings.SETTINGS");
-            shell("settings put secure enabled_accessibility_services "+enabled);
+            if(enabled.isEmpty()) shell("settings delete secure enabled_accessibility_services");
+            else shell("settings put secure enabled_accessibility_services "+enabled);
             Rect handle=switchBubble("Smart S floating sidebar handle");
-            assertTrue("Shared permission is authorized",FullscreenBubbleService.serviceAuthorized(app));
+            assertFalse("Sidebar works with bubble accessibility disabled",FullscreenBubbleService.serviceAuthorized(app));
             assertFalse("Sidebar remains usable with fullscreen bubbles off",FullscreenBubbleService.enabled(app));
             tap(handle.centerX(),handle.centerY());
             switchBubble("Smart S floating app sidebar");
@@ -632,6 +640,20 @@ public final class FreeformRealGesture207Test {
             JSONObject opened=task(await("same task restored as floating from sidebar",d->task(d)!=null&&task(d).getInt("id")==originalId
                     &&task(d).getInt("mode")==5&&task(d).getBoolean("visible")));
             assertEquals(originalId,opened.getInt("id"));
+            String titleName = "Smart S freeform title " + originalId;
+            switchBubble(titleName);
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    java.lang.ref.WeakReference<?> ref = (java.lang.ref.WeakReference<?>) fieldValue(FreeformOverlayService.class, "active");
+                    Object overlay = ref.get();
+                    java.util.Map<?, ?> decorations = (java.util.Map<?, ?>) fieldValue(overlay, "decorations");
+                    android.view.View title = (android.view.View) fieldValue(decorations.get(originalId), "title");
+                    ((WindowManager) fieldValue(overlay, "wm")).removeViewImmediate(title);
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            });
+            switchBubble(titleName);
             // The sidebar has no QueryInterface, but must still use the ordinary history write
             // and save the exact indexed launch identity.
             fr.neamar.kiss.pojo.AppPojo indexed=null;

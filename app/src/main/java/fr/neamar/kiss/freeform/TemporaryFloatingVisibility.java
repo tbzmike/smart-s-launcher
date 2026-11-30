@@ -45,7 +45,7 @@ public final class TemporaryFloatingVisibility {
         if(hidden==value)return;
         hidden=value;refreshVisibility();
         FreeformOverlayService.temporaryVisibilityChanged();
-        FullscreenBubbleService.sidebarVisibilityChanged();
+        SmartFloatingSidebar.refreshHandle();
     }
     private static void refreshVisibility(){
         for(Map.Entry<View,Window> e:new ArrayList<>(windows.entrySet())){

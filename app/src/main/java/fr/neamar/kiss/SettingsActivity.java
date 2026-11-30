@@ -352,7 +352,7 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
     @Override
     public void onResume() {
         super.onResume();
-        if(android.os.Build.VERSION.SDK_INT>=35)fr.neamar.kiss.freeform.FullscreenBubbleService.sidebarSettingsVisible(true);
+        if(android.os.Build.VERSION.SDK_INT>=35)fr.neamar.kiss.freeform.SmartFloatingSidebar.setSettingsVisible(true);
         prefs.registerOnSharedPreferenceChangeListener(this);
         invalidateOptionsMenu();
     }
@@ -371,7 +371,7 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
     @Override
     public void onPause() {
         super.onPause();
-        if(android.os.Build.VERSION.SDK_INT>=35)fr.neamar.kiss.freeform.FullscreenBubbleService.sidebarSettingsVisible(false);
+        if(android.os.Build.VERSION.SDK_INT>=35)fr.neamar.kiss.freeform.SmartFloatingSidebar.setSettingsVisible(false);
         prefs.unregisterOnSharedPreferenceChangeListener(this);
         if (requireFullRestart) {
             prefs.edit().putBoolean("require-layout-update", true).apply();
