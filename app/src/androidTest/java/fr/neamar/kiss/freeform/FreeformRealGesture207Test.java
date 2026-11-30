@@ -1278,6 +1278,19 @@ public final class FreeformRealGesture207Test {
                 }
                 if(!keyboard)SystemClock.sleep(100);
             }while(!keyboard&&SystemClock.elapsedRealtime()<imeEnd);
+            if (!keyboard) {
+                File dir = new File(app.getFilesDir(), "freeform207-evidence");
+                assertTrue(dir.isDirectory() || dir.mkdirs());
+                for (String service : new String[]{"input_method", "window", "input"}) {
+                    try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "ime-" + service + ".txt"))) {
+                        out.write(shell("dumpsys " + service));
+                    }
+                }
+                try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "ime-logcat.txt"))) {
+                    out.write("Tapped " + editor + "\n" + shell("logcat -d -t 3000"));
+                }
+                evidence("ime-editor.png", prior, false);
+            }
             assertTrue("Actual Android input method window is visible",keyboard);
             shell("input text keyboard233");
             long typedEnd=SystemClock.elapsedRealtime()+5000;

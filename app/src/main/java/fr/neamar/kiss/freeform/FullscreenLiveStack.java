@@ -265,11 +265,12 @@ final class FullscreenLiveStack {
         motionCard=card;
         v.bringToFront();
         setChromeAlpha(restoring?1f:0f);
-        ValueAnimator animator=ValueAnimator.ofFloat(restoring?0f:1f,restoring?1f:0f);
-        motion=animator;animator.setDuration(FullscreenPresentation.motionDuration(context));
+        ValueAnimator animator=ValueAnimator.ofFloat(0f, .5f);
+        motion=animator;animator.setDuration(Math.max(1, FullscreenPresentation.motionDuration(context) / 2));
         if(fr.neamar.kiss.BuildConfig.DEBUG)
             android.util.Log.i(MOTION_TAG,"begin "+(restoring?"expand":"shrink")+" task="+card.task.id);
-        animator.setInterpolator(new PathInterpolator(.4f,0f,.2f,1f));
+        animator.setInterpolator(new android.view.animation.LinearInterpolator());
+        PathInterpolator easing = new PathInterpolator(.4f,0f,.2f,1f);
         final boolean[] intermediate={false};
         final int[] frames={0};
         java.util.function.Consumer<Float> transform=fraction->{
@@ -279,12 +280,22 @@ final class FullscreenLiveStack {
             setChromeAlpha(1f-amount);
         };
         animator.addUpdateListener(a->{
-            float amount=(Float)a.getAnimatedValue();transform.accept(amount);frames[0]++;
+            float progress=easing.getInterpolation((Float)a.getAnimatedValue());
+            float amount=restoring ? progress : 1f-progress;
+            transform.accept(amount);frames[0]++;
             if(amount>.02f&&amount<.98f)intermediate[0]=true;
         });
         animator.addListener(new AnimatorListenerAdapter(){
+            private boolean finishing;
             @Override public void onAnimationEnd(Animator animation){
                 if(motion!=animator)return;
+                if (!finishing) {
+                    // Present the midpoint before continuing, even after a long compositor frame.
+                    finishing = true;
+                    animator.setFloatValues(.5f, 1f);
+                    v.postOnAnimation(() -> { if (motion == animator) animator.start(); });
+                    return;
+                }
                 motion=null;
                 if (fr.neamar.kiss.BuildConfig.DEBUG) {
                     android.util.Log.i(MOTION_TAG,(restoring?"expand":"shrink")+" task="+card.task.id

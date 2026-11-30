@@ -58,7 +58,8 @@ public final class FixtureFreeformActivity extends Activity {
             editor.setTextColor(android.graphics.Color.BLACK);editor.setBackgroundColor(android.graphics.Color.WHITE);
             int height=Math.round(56*getResources().getDisplayMetrics().density);
             layout.setFocusableInTouchMode(true);
-            layout.addView(editor,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.TOP));
+            // Keep the input target inside the app surface, clear of system desktop caption buttons.
+            layout.addView(editor,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.CENTER));
             layout.requestFocus();
             editor.getViewTreeObserver().addOnGlobalLayoutListener(()->{
                 if(!editor.isShown()||editor.getWidth()<=0||editor.getHeight()<=0)return;
