@@ -124,15 +124,33 @@ public final class VisibleHistoryTime199IntegrationTest {
                     activity.adapter.updateResults(activity, items, false, "");
                     // Start at the natural newest History viewport. A real scrollListBy()
                     // movement will then exercise the existing OnScrollListener.
-                    activity.list.post(() -> activity.list.scrollListBy(100_000));
                 });
-                Thread.sleep(450);
+                // Wait for actual layout, then perform real scroll gestures across
+                // multiple viewports. A single scrollListBy is capped by ListView.
+                BaselineBehaviorTest.await(scenario, activity -> activity.adapter.getCount() == 24
+                        && activity.list.getChildCount() > 0 && activity.list.getHeight() > 1,
+                        "24 timestamp fixtures laid out");
+                scenario.onActivity(activity -> {
+                    for (int sweep = 0; sweep < 30
+                            && activity.list.getLastVisiblePosition() < activity.adapter.getCount() - 1; sweep++) {
+                        activity.list.scrollListBy(Math.max(1, activity.list.getHeight() - 1));
+                    }
+                });
+                BaselineBehaviorTest.await(scenario, activity -> {
+                    TextView time = field(navigator(activity), "timeRangeLabel");
+                    return activity.adapter.getCount() == 24 && activity.list.getFirstVisiblePosition() >= 12
+                            && time.getVisibility() == View.VISIBLE;
+                }, "newest timestamp fixture viewport and visible time indicator");
                 scenario.onActivity(activity -> {
                     HistoryDateNavigator nav = navigator(activity);
                     assertNotNull(nav);
                     TextView time = field(nav, "timeRangeLabel");
                     TextView date = field(nav, "sectionLabel");
-                    assertEquals(View.VISIBLE, time.getVisibility());
+                    assertEquals("Newest timestamp indicator; adapter="+activity.adapter.getCount()
+                            +", children="+activity.list.getChildCount()+", first="+activity.list.getFirstVisiblePosition()
+                            +", list visibility="+activity.list.getVisibility()
+                            +", search type="+SearchHandler.getInstance().getLastSearchType(),
+                            View.VISIBLE, time.getVisibility());
                     assertEquals(View.VISIBLE, date.getVisibility());
                     assertEquals("Today", date.getText().toString());
                     assertTrue("First sample must show the newest viewport; got "

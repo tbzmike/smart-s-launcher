@@ -125,7 +125,14 @@ jobs:
           ram-size: 2048M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: false
-          script: export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; bash scripts/verify_201_battery_stability.sh && bash scripts/verify_207_freeform_geometry.sh
+          script: |
+            export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"
+            history_status=0
+            freeform_status=0
+            bash scripts/verify_201_battery_stability.sh || history_status=$?
+            bash scripts/verify_207_freeform_geometry.sh || freeform_status=$?
+            echo "Retained regressions exit=$history_status; window continuity exit=$freeform_status"
+            test "$history_status" -eq 0 && test "$freeform_status" -eq 0
       - name: Save Android verification evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
