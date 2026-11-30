@@ -220,8 +220,12 @@ public final class NativeTaskBridge {
                     }
                 }
                 final boolean configPinned=retained!=null;
+                boolean transferVerified=false;
                 try {
                 if(configPinned&&mode==1)applyRetainedConfiguration(atm,service,selected,retained);
+                // The fullscreen source was already configured; avoid repeating
+                // those setters in a fallback transaction.
+                Configuration transactionConfig=mode==1?null:retained;
                 if (livePresentation) {
                     // The virtual display must host a fullscreen task, not a native
                     // freeform task nested inside the TextureView. Set its own policy
@@ -253,12 +257,13 @@ public final class NativeTaskBridge {
                                 }
                                 organizerApply(atm,service,wt,resume);
                             }
+                            transferVerified=true;
                             emit(new JSONObject().put("ok",true).put("task",direct).put("configPinned",configPinned));return;
                         }
                         Object moved=exactTask(atm,service,id,component,user);
                         if(moved!=null)selected=moved;
                     }
-                    Object tx=newFullscreenTransaction(selected,id,destination,retained);
+                    Object tx=newFullscreenTransaction(selected,id,destination,transactionConfig);
                     Object organizer=atm.getMethod("getWindowOrganizerController").invoke(service);
                     Class<?> wt=Class.forName("android.window.WindowContainerTransaction");
                     Class.forName("android.window.IWindowOrganizerController").getMethod("startNewTransition",int.class,wt)
@@ -280,7 +285,7 @@ public final class NativeTaskBridge {
                                 }
                             }
                             if(current!=null&&describe(current).getInt("display")==destination){
-                                Object normalize=newFullscreenTransaction(current,id,destination,retained);
+                                Object normalize=newFullscreenTransaction(current,id,destination,transactionConfig);
                                 Class.forName("android.window.IWindowOrganizerController").getMethod("startNewTransition",int.class,wt)
                                         .invoke(organizer,6,normalize);
                                 row=awaitFullscreenTask(atm,service,id,component,user,destination,2000);
@@ -288,7 +293,8 @@ public final class NativeTaskBridge {
                         }
                     }
                     if(row==null)android.util.Log.e("SmartMini","Fullscreen virtual task not verified: "+id+" display "+destination);
-                    emit(new JSONObject().put("ok",row!=null).put("task",row).put("configPinned",configPinned));
+                    transferVerified=row!=null;
+                    emit(new JSONObject().put("ok",transferVerified).put("task",row).put("configPinned",configPinned));
                     return;
                 }
                 atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,destination);
@@ -297,6 +303,7 @@ public final class NativeTaskBridge {
                         JSONObject moved = describe(item);
                         if (moved != null && moved.getInt("id") == id && moved.getInt("user") == user
                                 && component.equals(moved.getString("component")) && moved.getInt("display") == destination) {
+                            transferVerified=true;
                             emit(new JSONObject().put("ok", true).put("task",moved).put("configPinned",configPinned));
                             return;
                         }
@@ -307,7 +314,7 @@ public final class NativeTaskBridge {
                 } finally {
                     // If a rejected or uncertain transfer left the task on the
                     // phone, do not leave a fixed fullscreen resource override.
-                    if(configPinned){
+                    if(configPinned&&!transferVerified){
                         Object remaining=exactTask(atm,service,id,component,user);
                         if(remaining!=null&&describe(remaining).getInt("display")==0)
                             applyRetainedConfiguration(atm,service,remaining,null);
@@ -315,6 +322,10 @@ public final class NativeTaskBridge {
                 }
                 return;
             }
+            // An external Recents return may have beaten our pending restore.
+            // Clear its task-local override before any same-display action.
+            if(display==0&&args.length>8&&"1".equals(args[8]))
+                applyRetainedConfiguration(atm,service,selected,null);
             if ("liveBack".equals(action)) {
                 if (display<=0 || !liveDisplay(display,id)) throw new SecurityException("Invalid live display");
                 Object inputBinder=Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,"input");

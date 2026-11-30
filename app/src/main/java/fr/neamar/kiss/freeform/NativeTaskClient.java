@@ -44,7 +44,7 @@ final class NativeTaskClient {
     }
 
     @Nullable List<Task> list(boolean withFrames) {
-        java.util.Map<Integer,Integer> previous = LiveBubbleDisplays.beforeRead();
+        java.util.Map<Integer,Long> previous = LiveBubbleDisplays.beforeRead();
         JSONObject result = invoke(withFrames ? "frames" : "identities", "");
         if (result == null || !result.optBoolean("ok")) return null;
         try {
@@ -103,10 +103,11 @@ final class NativeTaskClient {
         Rect rect = bounds == null ? new Rect() : bounds;
         boolean returning=task.display>0&&(action.equals("restore")||action.equals("restorePinned")
                 ||action.equals("maximize")||action.equals("switchFullscreen"));
-        boolean clear=returning&&LiveBubbleDisplays.retainsConfig(task);
+        long retention=returning?LiveBubbleDisplays.retainedGeneration(task):0L;
+        boolean clear=retention!=0L;
         JSONObject result=invoke(action, " " + task.id + " " + quote(task.component)
                 + " " + rect.left + " " + rect.top + " " + rect.right + " " + rect.bottom+" "+(clear?1:0));
-        if(clear&&result!=null&&result.optBoolean("ok"))LiveBubbleDisplays.configCleared(task);
+        if(clear&&result!=null&&result.optBoolean("ok"))LiveBubbleDisplays.configCleared(task,retention);
         return result;
     }
 

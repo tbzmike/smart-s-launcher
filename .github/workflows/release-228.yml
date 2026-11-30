@@ -25,6 +25,14 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+      - name: Host preflight for task configuration and duplicate-launch prevention
+        shell: bash
+        run: |
+          set -euo pipefail
+          classes="$(mktemp -d)"
+          trap 'rm -rf "$classes"' EXIT
+          javac -Xlint:all -Werror -d "$classes" app/src/main/java/fr/neamar/kiss/freeform/FullscreenConfigRetention.java scripts/tests/FullscreenConfigRetentionHostTest.java
+          java -cp "$classes" fr.neamar.kiss.freeform.FullscreenConfigRetentionHostTest
       - name: Confirm exact update version, unchanged minification and compile results
         run: |
           grep -q 'versionCode 657' app/build.gradle

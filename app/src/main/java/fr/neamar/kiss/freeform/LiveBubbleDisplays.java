@@ -20,6 +20,9 @@ final class LiveBubbleDisplays {
     private static final Map<Integer, Lease> active=new HashMap<>();
     private static HandlerThread buffers;
     private static int retiring;
+    // The display ID is deliberately reused across transfers. Use a distinct
+    // generation to reject a snapshot that started before the most recent park.
+    private static long nextGeneration;
     private static final class Lease {
         final VirtualDisplay display;
         final ImageReader surface;
@@ -29,6 +32,7 @@ final class LiveBubbleDisplays {
         final String component;
         boolean parked = true;
         boolean configPinned;
+        long generation=++nextGeneration;
         int missingReads;
         Lease(VirtualDisplay d,ImageReader s,String f,String c,int w,int h){display=d;surface=s;family=f;component=c;width=w;height=h;}
         void release(){try { display.release(); } finally {surface.close();}}
@@ -51,6 +55,7 @@ final class LiveBubbleDisplays {
                 // Keep the same display container for this task's lifetime.
                 // Destroying its old display after reparent can detach the task
                 // leash on Android 16, even while WindowManager reports HAS_DRAWN.
+                existing.generation=++nextGeneration;
                 if (!client.moveToBubble(t,destination,family)) {
                     // An uncertain transfer can still have applied the override.
                     existing.configPinned|=client.parkedConfigPinned()||t.mode==1;
@@ -136,20 +141,20 @@ final class LiveBubbleDisplays {
         catch (RuntimeException unavailable) { android.util.Log.w("SmartMini", "Display output unavailable", unavailable); }
         finally { lease.preview=null; }
     }
-    static synchronized Map<Integer,Integer> beforeRead(){
-        Map<Integer,Integer> ids=new HashMap<>();
-        for(Map.Entry<Integer,Lease> e:active.entrySet())ids.put(e.getKey(),e.getValue().display.getDisplay().getDisplayId());
+    static synchronized Map<Integer,Long> beforeRead(){
+        Map<Integer,Long> ids=new HashMap<>();
+        for(Map.Entry<Integer,Lease> e:active.entrySet())ids.put(e.getKey(),e.getValue().generation);
         return ids;
     }
-    static synchronized boolean retainsConfig(NativeTaskClient.Task task){
+    static synchronized long retainedGeneration(NativeTaskClient.Task task){
         Lease lease=active.get(task.id);
-        return lease!=null&&lease.component.equals(task.component)&&lease.configPinned;
+        return lease!=null&&lease.component.equals(task.component)&&lease.configPinned?lease.generation:0L;
     }
-    static synchronized void configCleared(NativeTaskClient.Task task){
+    static synchronized void configCleared(NativeTaskClient.Task task,long generation){
         Lease lease=active.get(task.id);
-        if(lease!=null&&lease.component.equals(task.component))lease.configPinned=false;
+        if(lease!=null&&lease.generation==generation&&lease.component.equals(task.component))lease.configPinned=false;
     }
-    static synchronized void reconcile(NativeTaskClient client,Map<Integer,Integer> before, List<NativeTaskClient.Task> tasks, boolean withFrames) {
+    static synchronized void reconcile(NativeTaskClient client,Map<Integer,Long> before, List<NativeTaskClient.Task> tasks, boolean withFrames) {
         // Identity snapshots can identify a closed task, but cannot confirm restoration.
         // Keep the display container while the task exists; no destruction based on
         // logical frame visibility alone (it did not prove the surface was attached).
@@ -158,7 +163,7 @@ final class LiveBubbleDisplays {
             if (!before.containsKey(t.id)) continue;
             seen.add(t.id);
             Lease lease = active.get(t.id);
-            if (lease == null || lease.display.getDisplay().getDisplayId() != before.get(t.id)) continue;
+            if (lease == null || lease.generation != before.get(t.id)) continue;
             lease.missingReads = 0;
             // Recents or an external launch can return a task without our
             // restore command. Clear the scoped override once, using the same
@@ -173,10 +178,10 @@ final class LiveBubbleDisplays {
         }
         // Retire only after complete frame reads no longer contain the task.
         if (!withFrames) return;
-        for (Map.Entry<Integer,Integer> e : before.entrySet()) {
+        for (Map.Entry<Integer,Long> e : before.entrySet()) {
             if (seen.contains(e.getKey())) continue;
             Lease lease = active.get(e.getKey());
-            if (lease != null && lease.display.getDisplay().getDisplayId() == e.getValue()
+            if (lease != null && lease.generation == e.getValue()
                     && ++lease.missingReads >= 3) release(e.getKey());
         }
     }
