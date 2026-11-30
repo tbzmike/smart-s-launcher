@@ -8,10 +8,24 @@ import android.widget.TextView;
 public final class FixtureFreeformActivity extends Activity {
     private android.media.MediaPlayer player;
     private boolean resumed;
+    private final String instanceToken=java.util.UUID.randomUUID().toString();
+    private int newIntents;
+    private void stateSample(){
+        android.util.Log.i("SmartTaskState","state "+getTaskId()+" "+getDisplay().getDisplayId()+" "
+                +instanceToken+" "+newIntents+" "+android.os.SystemClock.elapsedRealtime());
+    }
+    @Override protected void onNewIntent(android.content.Intent intent){
+        super.onNewIntent(intent);newIntents++;stateSample();
+    }
+    @Override protected void onDestroy(){
+        android.util.Log.i("SmartTaskState","destroy "+getTaskId()+" "+instanceToken);
+        super.onDestroy();
+    }
     private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable sample=new Runnable(){
         public void run(){
             if(!resumed)return;
+            stateSample();
             if(player!=null && player.isPlaying())android.util.Log.i("SmartBubbleMedia","tick "+getTaskId()+" "+getDisplay().getDisplayId()+" "+player.getCurrentPosition());
             handler.postDelayed(this,250);
         }
@@ -28,6 +42,7 @@ public final class FixtureFreeformActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        android.util.Log.i("SmartTaskState","create "+getTaskId()+" "+instanceToken+" config="+getResources().getConfiguration());
         getWindow().setTitle("Freeform custom title " + getPackageName());
         TextView label = new TextView(this);
         label.setText("Native freeform fixture: " + getPackageName());

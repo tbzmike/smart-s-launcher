@@ -19,6 +19,8 @@ final class NativeTaskClient {
     static final int USER = Process.myUid() / 100000;
     private final Context app;
     private Task observedPark;
+    private boolean observedConfigPinned;
+    boolean parkedConfigPinned(){return observedConfigPinned;}
     NativeTaskClient(Context context) { app = context.getApplicationContext(); }
 
     static final class Task {
@@ -49,13 +51,13 @@ final class NativeTaskClient {
             JSONArray rows = result.getJSONArray("tasks");
             List<Task> tasks = new ArrayList<>();
             for (int i = 0; i < rows.length(); i++) tasks.add(new Task(rows.getJSONObject(i)));
-            LiveBubbleDisplays.reconcile(previous, tasks, withFrames);
+            LiveBubbleDisplays.reconcile(this,previous, tasks, withFrames);
             return tasks;
         } catch (org.json.JSONException failure) { return null; }
     }
 
     boolean park(Task t,String family) {
-        observedPark=null;
+        observedPark=null;observedConfigPinned=false;
         return LiveBubbleDisplays.park(app,this,t,family);
     }
 
@@ -69,6 +71,7 @@ final class NativeTaskClient {
         if (!t.component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+") || t.user!=USER || t.type!=1) return false;
         JSONObject r=invoke(family.equals("fullscreen")?"parkFullscreen":family.equals("fullscreen-live")?"parkFullscreenLive":family.equals("live")?"parkLive":"parkPopup",
                 " "+t.id+" "+quote(t.component)+" "+display+" 0 0 0");
+        if(r!=null)observedConfigPinned=r.optBoolean("configPinned");
         if(r!=null&&r.optBoolean("ok")){
             try {
                 JSONObject row=r.optJSONObject("task");
@@ -96,10 +99,15 @@ final class NativeTaskClient {
     @Nullable private JSONObject actionResult(String action, Task task, @Nullable Rect bounds) {
         if (task == null || task.user != USER || task.type != 1) return null;
         if (!task.component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")) return null;
-        if (!action.matches("minimize|restore|restorePinned|maximize|resize|resizePinned|focus|focusPinned|unpin|back|close|switchFullscreen|closeFullscreen|liveBack")) return null;
+        if (!action.matches("minimize|restore|restorePinned|maximize|resize|resizePinned|focus|focusPinned|unpin|back|close|switchFullscreen|closeFullscreen|liveBack|clearLiveConfig")) return null;
         Rect rect = bounds == null ? new Rect() : bounds;
-        return invoke(action, " " + task.id + " " + quote(task.component)
-                + " " + rect.left + " " + rect.top + " " + rect.right + " " + rect.bottom);
+        boolean returning=task.display>0&&(action.equals("restore")||action.equals("restorePinned")
+                ||action.equals("maximize")||action.equals("switchFullscreen"));
+        boolean clear=returning&&LiveBubbleDisplays.retainsConfig(task);
+        JSONObject result=invoke(action, " " + task.id + " " + quote(task.component)
+                + " " + rect.left + " " + rect.top + " " + rect.right + " " + rect.bottom+" "+(clear?1:0));
+        if(clear&&result!=null&&result.optBoolean("ok"))LiveBubbleDisplays.configCleared(task);
+        return result;
     }
 
     /** Private transport abstraction; only the debug source set permits instrumentation injection. */

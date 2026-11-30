@@ -189,6 +189,12 @@ public final class NativeTaskBridge {
             int mode = info.getInt("mode");
             if (mode != 1 && mode != 5) throw new IllegalStateException("Task is not fullscreen/freeform");
             int display = info.getInt("display");
+            if ("clearLiveConfig".equals(action)) {
+                if(display!=0)throw new IllegalStateException("Task is still parked");
+                applyRetainedConfiguration(atm,service,selected,null);
+                emit(new JSONObject().put("ok",true));
+                return;
+            }
             if (action.equals("parkFullscreen") || action.equals("parkPopup") || action.equals("parkLive") || action.equals("parkFullscreenLive")) {
                 boolean livePresentation = action.equals("parkLive") || action.equals("parkFullscreenLive");
                 int destination=Integer.parseInt(args[4]);
@@ -196,6 +202,26 @@ public final class NativeTaskBridge {
                         || destination<=0 || !liveDisplay(destination,id)
                         || ((action.equals("parkFullscreen") || action.equals("parkFullscreenLive")) && (mode!=1 || (display==0 && info.getBoolean("focused")))))
                     throw new IllegalStateException("Task is not eligible for bubbling");
+                // Capture the real resource metrics before the cross-display move.
+                // A virtual display with identical pixels can still have different
+                // stable insets and smallest-width buckets. Keep only the dp
+                // metrics, never alter the task's actual surface geometry.
+                Configuration retained=display==0&&mode==1?resourceConfiguration(selected):null;
+                if(retained==null&&display==0&&mode==5&&livePresentation){
+                    // The first conversion from native popup to live fullscreen
+                    // necessarily changes size; use an observed fullscreen phone
+                    // configuration, not the old small native popup configuration.
+                    for(Object candidate:tasks){
+                        JSONObject row=describe(candidate);
+                        if(row!=null&&row.getInt("display")==0&&row.getInt("mode")==1&&row.getBoolean("visible")){
+                            retained=resourceConfiguration(candidate);
+                            if(retained!=null)break;
+                        }
+                    }
+                }
+                final boolean configPinned=retained!=null;
+                try {
+                if(configPinned&&mode==1)applyRetainedConfiguration(atm,service,selected,retained);
                 if (livePresentation) {
                     // The virtual display must host a fullscreen task, not a native
                     // freeform task nested inside the TextureView. Set its own policy
@@ -227,12 +253,12 @@ public final class NativeTaskBridge {
                                 }
                                 organizerApply(atm,service,wt,resume);
                             }
-                            emit(new JSONObject().put("ok",true).put("task",direct));return;
+                            emit(new JSONObject().put("ok",true).put("task",direct).put("configPinned",configPinned));return;
                         }
                         Object moved=exactTask(atm,service,id,component,user);
                         if(moved!=null)selected=moved;
                     }
-                    Object tx=newFullscreenTransaction(selected,id,destination);
+                    Object tx=newFullscreenTransaction(selected,id,destination,retained);
                     Object organizer=atm.getMethod("getWindowOrganizerController").invoke(service);
                     Class<?> wt=Class.forName("android.window.WindowContainerTransaction");
                     Class.forName("android.window.IWindowOrganizerController").getMethod("startNewTransition",int.class,wt)
@@ -254,7 +280,7 @@ public final class NativeTaskBridge {
                                 }
                             }
                             if(current!=null&&describe(current).getInt("display")==destination){
-                                Object normalize=newFullscreenTransaction(current,id,destination);
+                                Object normalize=newFullscreenTransaction(current,id,destination,retained);
                                 Class.forName("android.window.IWindowOrganizerController").getMethod("startNewTransition",int.class,wt)
                                         .invoke(organizer,6,normalize);
                                 row=awaitFullscreenTask(atm,service,id,component,user,destination,2000);
@@ -262,7 +288,7 @@ public final class NativeTaskBridge {
                         }
                     }
                     if(row==null)android.util.Log.e("SmartMini","Fullscreen virtual task not verified: "+id+" display "+destination);
-                    emit(new JSONObject().put("ok",row!=null).put("task",row));
+                    emit(new JSONObject().put("ok",row!=null).put("task",row).put("configPinned",configPinned));
                     return;
                 }
                 atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,destination);
@@ -271,13 +297,22 @@ public final class NativeTaskBridge {
                         JSONObject moved = describe(item);
                         if (moved != null && moved.getInt("id") == id && moved.getInt("user") == user
                                 && component.equals(moved.getString("component")) && moved.getInt("display") == destination) {
-                            emit(new JSONObject().put("ok", true));
+                            emit(new JSONObject().put("ok", true).put("task",moved).put("configPinned",configPinned));
                             return;
                         }
                     }
                     android.os.SystemClock.sleep(32);
                 }
                 emit(new JSONObject().put("ok", false));
+                } finally {
+                    // If a rejected or uncertain transfer left the task on the
+                    // phone, do not leave a fixed fullscreen resource override.
+                    if(configPinned){
+                        Object remaining=exactTask(atm,service,id,component,user);
+                        if(remaining!=null&&describe(remaining).getInt("display")==0)
+                            applyRetainedConfiguration(atm,service,remaining,null);
+                    }
+                }
                 return;
             }
             if ("liveBack".equals(action)) {
@@ -321,6 +356,10 @@ public final class NativeTaskBridge {
                 }
                 txClass.getMethod("setBounds", tokenClass, Rect.class).invoke(tx, token, popup ? wanted : new Rect());
                 txClass.getMethod("setAlwaysOnTop", tokenClass, boolean.class).invoke(tx, token, action.endsWith("Pinned"));
+                // Release only our own resource override in the same Shell
+                // transaction as the return to the real display.
+                if(args.length>8&&"1".equals(args[8]))
+                    FullscreenConfigRetention.write(txClass,tokenClass,tx,token,0,0,0);
                 android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
                 options.setLaunchDisplayId(0);
                 android.app.ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class)
@@ -533,7 +572,33 @@ public final class NativeTaskBridge {
         return null;
     }
 
+    private static Configuration resourceConfiguration(Object task) throws Exception {
+        Configuration config=(Configuration)task.getClass().getField("configuration").get(task);
+        return FullscreenConfigRetention.valid(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp)
+                ?new Configuration(config):null;
+    }
+
+    private static void writeRetainedConfiguration(Class<?> wt,Class<?> tt,Object tx,Object token,Configuration config)
+            throws ReflectiveOperationException {
+        FullscreenConfigRetention.write(wt,tt,tx,token,config==null?0:config.screenWidthDp,
+                config==null?0:config.screenHeightDp,config==null?0:config.smallestScreenWidthDp);
+    }
+
+    private static void applyRetainedConfiguration(Class<?> atm,Object service,Object task,Configuration config)
+            throws Exception {
+        Class<?> tt=Class.forName("android.window.WindowContainerToken");
+        Class<?> wt=Class.forName("android.window.WindowContainerTransaction");
+        Object token=task.getClass().getField("token").get(task);
+        Object tx=wt.getConstructor().newInstance();
+        writeRetainedConfiguration(wt,tt,tx,token,config);
+        organizerApply(atm,service,wt,tx);
+    }
+
     private static Object newFullscreenTransaction(Object task,int id,int destination) throws Exception {
+        return newFullscreenTransaction(task,id,destination,null);
+    }
+
+    private static Object newFullscreenTransaction(Object task,int id,int destination,Configuration retained) throws Exception {
         Class<?> tt=Class.forName("android.window.WindowContainerToken");
         Class<?> wt=Class.forName("android.window.WindowContainerTransaction");
         Object token=task.getClass().getField("token").get(task);
@@ -545,10 +610,14 @@ public final class NativeTaskBridge {
         wt.getMethod("setAlwaysOnTop",tt,boolean.class).invoke(tx,token,false);
         wt.getMethod("setHidden",tt,boolean.class).invoke(tx,token,false);
         wt.getMethod("reorder",tt,boolean.class).invoke(tx,token,true);
-        android.app.ActivityOptions options=android.app.ActivityOptions.makeBasic();
-        options.setLaunchDisplayId(destination);
-        android.app.ActivityOptions.class.getMethod("setLaunchWindowingMode",int.class).invoke(options,1);
-        wt.getMethod("startTask",int.class,android.os.Bundle.class).invoke(tx,id,options.toBundle());
+        if(retained!=null)writeRetainedConfiguration(wt,tt,tx,token,retained);
+        int sourceDisplay=task.getClass().getField("displayId").getInt(task);
+        if(FullscreenConfigRetention.needsLaunch(sourceDisplay,destination)){
+            android.app.ActivityOptions options=android.app.ActivityOptions.makeBasic();
+            options.setLaunchDisplayId(destination);
+            android.app.ActivityOptions.class.getMethod("setLaunchWindowingMode",int.class).invoke(options,1);
+            wt.getMethod("startTask",int.class,android.os.Bundle.class).invoke(tx,id,options.toBundle());
+        }
         return tx;
     }
 

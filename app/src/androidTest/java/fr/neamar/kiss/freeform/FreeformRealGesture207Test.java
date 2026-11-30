@@ -64,6 +64,26 @@ public final class FreeformRealGesture207Test {
         throw new AssertionError("Missing switcher overlay: " + name);
     }
 
+    // A PID/task ID can survive Activity.onDestroy/onCreate. Require a fresh
+    // sample from the exact live Activity object after each completed transfer.
+    private String activityState(int taskId,int display,long after) throws Exception {
+        java.util.regex.Pattern pattern=java.util.regex.Pattern.compile("state "+taskId+" (\\d+) ([a-f0-9-]+) (\\d+) (\\d+)");
+        long deadline=SystemClock.elapsedRealtime()+10000;
+        String logs="";
+        do{
+            logs=shell("logcat -d -s SmartTaskState:I");
+            java.util.regex.Matcher match=pattern.matcher(logs);
+            String state=null;
+            while(match.find()){
+                if(Long.parseLong(match.group(4))>=after&&Integer.parseInt(match.group(1))==display)
+                    state=match.group(2)+":"+match.group(3);
+            }
+            if(state!=null)return state;
+            SystemClock.sleep(100);
+        }while(SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("No fresh Activity instance sample on display "+display+" for task "+taskId+": "+logs);
+    }
+
     private void playingWhileBubbled(int taskId) throws Exception {
         String originalPid = shell("pidof " + PKG).trim().split("\\s+")[0];
         assertTrue("Live bubble must have an existing app process", originalPid.matches("[0-9]+"));
@@ -188,10 +208,15 @@ public final class FreeformRealGesture207Test {
             shell("am start -W --windowingMode 1 -n " + COMPONENT);
             JSONObject first = task(await("first fullscreen task", d -> task(d) != null && task(d).getBoolean("focused")));
             int firstId = first.getInt("id");
+            String initialActivity=activityState(firstId,0,0);
             SystemClock.sleep(850);
+            long iconParkedAt=SystemClock.elapsedRealtime();
             shell("input keyevent KEYCODE_HOME");
             Rect firstBubble = switchBubble("Smart S fullscreen switch " + firstId);
             playingWhileBubbled(firstId);
+            int iconDisplay=task(state()).getInt("display");
+            assertTrue(iconDisplay>0);
+            assertEquals("Icon bubble must not recreate or redeliver the activity",initialActivity,activityState(firstId,iconDisplay,iconParkedAt));
             longPressMenu(firstBubble);
             assertTrue("Long press alone keeps task bubbled",task(state()).getInt("display")>0);
             tap(usable.centerX(),usable.bottom-dp(15));
@@ -204,8 +229,10 @@ public final class FreeformRealGesture207Test {
                 secondId=rows.getJSONObject(i).getInt("id");
             assertTrue(secondId >= 0);
             longPressMenu(firstBubble);
+            long iconRestoredAt=SystemClock.elapsedRealtime();
             tap(firstBubble.centerX(),firstBubble.centerY());
             await("same first task restored fullscreen", d -> task(d).getInt("id")==firstId && task(d).getBoolean("focused") && task(d).getInt("mode")==1);
+            assertEquals("Icon restore retains the original Activity",initialActivity,activityState(firstId,0,iconRestoredAt));
             Rect other = switchBubble("Smart S fullscreen switch " + secondId);
             tap(other.centerX(),other.centerY());
             Rect again = switchBubble("Smart S fullscreen switch " + firstId);
@@ -325,6 +352,7 @@ public final class FreeformRealGesture207Test {
             SystemClock.sleep(150);
         }
         assertTrue("Fixture media must be playing before Home",started);
+        String originalActivity=activityState(firstId,0,0);
         long homeStarted=SystemClock.elapsedRealtime();
         shell("input keyevent KEYCODE_HOME");
         await("Home parks same fullscreen app",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
@@ -334,6 +362,8 @@ public final class FreeformRealGesture207Test {
         assertNotNull(firstTask);
         android.util.Size size=LiveBubbleDisplays.previewSize(firstTask);assertNotNull(size);
         livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
+        assertEquals("First miniature must preserve the Activity and avoid new intents",originalActivity,
+                activityState(firstId,firstTask.display,homeStarted));
         assertMotion("shrink",firstId);
         long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
         Rect holdContent=stackTexture(one,1,size);
@@ -389,28 +419,34 @@ public final class FreeformRealGesture207Test {
         Rect moved=stackFrame(2);
         assertTrue("Whole stack moves",Math.abs(moved.left-two.left)>=dp(15)||Math.abs(moved.top-two.top)>=dp(15));
         front=stackTexture(moved,2,size);
+        long restoreStarted=SystemClock.elapsedRealtime();
         tap(front.centerX(),front.centerY());
         await("Swipe selects first card, tap restores exact fullscreen task",d->task(d)!=null&&task(d).getInt("id")==firstId
                 &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
         assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
         assertMotion("expand",firstId);
         livePixels("fullscreen-live-restored-full.png",usable);
+        assertEquals("Animated fullscreen return must preserve Activity state",originalActivity,activityState(firstId,0,restoreStarted));
         stackFrame(1);
         // Verify OFF with real Home and tap gestures, not just a preference.
         FullscreenBubbleService.setMiniatureAnimationsEnabled(app,false);
         assertEquals(0,FullscreenPresentation.motionDuration(app));
         shell("logcat -c");
+        long offParkStarted=SystemClock.elapsedRealtime();
         shell("input keyevent KEYCODE_HOME");
         await("OFF: same task parked",d->task(d)!=null&&task(d).getInt("id")==firstId&&task(d).getInt("display")>0);
         Rect off=stackFrame(2);
         livePixels("fullscreen-motion-off-miniature.png",stackTexture(off,2,size));
         playingWhileBubbled(firstId);
+        assertEquals("Repeated park must preserve original Activity",originalActivity,activityState(firstId,firstTask.display,offParkStarted));
         assertEquals(pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
         Rect offContent=stackTexture(off,2,size);
+        long offRestoreStarted=SystemClock.elapsedRealtime();
         tap(offContent.centerX(),offContent.centerY());
         await("OFF: exact task restores fullscreen",d->task(d)!=null&&task(d).getInt("id")==firstId
                 &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
         livePixels("fullscreen-motion-off-restored.png",usable);
+        assertEquals("Instant fullscreen return must preserve Activity state",originalActivity,activityState(firstId,0,offRestoreStarted));
         stackFrame(1);
         String offLogs=shell("logcat -d -s SmartSCardMotion:I");
         assertFalse("OFF must not start shrink animation",offLogs.contains("begin shrink task="+firstId));
@@ -419,9 +455,11 @@ public final class FreeformRealGesture207Test {
         FullscreenBubbleService.setMiniatureAnimationsEnabled(app,true);
         assertEquals("ON restores speed after real OFF transitions",400,FullscreenPresentation.motionDuration(app));
         shell("logcat -c");
+        long finalParkStarted=SystemClock.elapsedRealtime();
         shell("input keyevent KEYCODE_HOME");
         Rect again=stackFrame(2);
         livePixels("fullscreen-live-return.png",stackTexture(again,2,size));
+        assertEquals("Third park retains exact Activity",originalActivity,activityState(firstId,firstTask.display,finalParkStarted));
         assertMotion("shrink",firstId);
         tap(again.right-dp(12),again.top+dp(12));
         await("Close selected card only",d->task(d)==null&&d.getJSONArray("tasks").toString().contains(second));
@@ -801,6 +839,7 @@ public final class FreeformRealGesture207Test {
             android.util.Size size=LiveBubbleDisplays.previewSize(live);assertNotNull(size);
             Rect expanded=liveOverlay(false);
             livePixels("live-expanded.png",liveTexture(expanded,false,size));
+            String liveActivity=activityState(id,display,0);
             shell("logcat -c");
             Rect texture=liveTexture(expanded,false,size);
             tap(texture.centerX(),texture.centerY());
@@ -828,17 +867,22 @@ public final class FreeformRealGesture207Test {
                 assertEquals("Minimize/restore never changes PID",pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
             }
             livePixels("live-repeated.png",liveTexture(restored,false,size));
+            assertEquals("Same-display live miniature never recreates its Activity",liveActivity,activityState(id,display,0));
+            long liveMaximizeStarted=SystemClock.elapsedRealtime();
             // Maximize and return to the selected presentation, without a duplicate task.
             tap(restored.right-dp(53),restored.top+dp(20));
             await("same task becomes fullscreen on phone",d->task(d)!=null&&task(d).getInt("id")==id
                     &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("visible"));
             livePixels("live-maximized.png",usable);
+            assertEquals("Live window maximize retains Activity",liveActivity,activityState(id,0,liveMaximizeStarted));
             Rect fullscreenRestore=decoration(await("restore control on fullscreen live session",d->decoration(d,"restore")!=null),"restore");
+            long liveReturnStarted=SystemClock.elapsedRealtime();
             tap(fullscreenRestore.centerX(),fullscreenRestore.centerY());
             restored=liveOverlay(false);
             assertTrue("Live presentation retained after maximizing",FreeformGeometry.near(expanded,restored,dp(5)));
             assertEquals("Same PID after maximize and restore",pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
             livePixels("live-after-maximize.png",liveTexture(restored,false,size));
+            assertEquals("Live window return retains Activity",liveActivity,activityState(id,display,liveReturnStarted));
             // The close button is in the same integrated window container.
             tap(restored.right-dp(19),restored.top+dp(20));
             await("close removes only selected live task",d->task(d)==null);

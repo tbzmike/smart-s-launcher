@@ -28,6 +28,7 @@ final class LiveBubbleDisplays {
         String family;
         final String component;
         boolean parked = true;
+        boolean configPinned;
         int missingReads;
         Lease(VirtualDisplay d,ImageReader s,String f,String c,int w,int h){display=d;surface=s;family=f;component=c;width=w;height=h;}
         void release(){try { display.release(); } finally {surface.close();}}
@@ -50,7 +51,12 @@ final class LiveBubbleDisplays {
                 // Keep the same display container for this task's lifetime.
                 // Destroying its old display after reparent can detach the task
                 // leash on Android 16, even while WindowManager reports HAS_DRAWN.
-                if (!client.moveToBubble(t,destination,family)) return false;
+                if (!client.moveToBubble(t,destination,family)) {
+                    // An uncertain transfer can still have applied the override.
+                    existing.configPinned|=client.parkedConfigPinned()||t.mode==1;
+                    return false;
+                }
+                existing.configPinned=client.parkedConfigPinned();
                 existing.family=family;
                 existing.parked=true;
                 existing.missingReads=0;
@@ -87,13 +93,17 @@ final class LiveBubbleDisplays {
                 List<NativeTaskClient.Task> current=client.list(false);
                 if(current==null || current.stream().anyMatch(row->row.id==t.id
                         && row.component.equals(t.component)&&row.display==destination)){
-                    active.put(t.id,new Lease(display,surface,family,t.component,w,h));
+                    Lease uncertain=new Lease(display,surface,family,t.component,w,h);
+                    uncertain.configPinned=client.parkedConfigPinned()||t.mode==1;
+                    active.put(t.id,uncertain);
                     display=null;surface=null;
                     BubbleProcessPriority.hold(app,t);
                 }
                 return false;
             }
-            active.put(t.id,new Lease(display,surface,family,t.component,w,h)); display=null;surface=null;
+            Lease lease=new Lease(display,surface,family,t.component,w,h);
+            lease.configPinned=client.parkedConfigPinned();
+            active.put(t.id,lease); display=null;surface=null;
             BubbleProcessPriority.hold(app, t);
             return true;
         } catch(RuntimeException unavailable){return false;}
@@ -131,7 +141,15 @@ final class LiveBubbleDisplays {
         for(Map.Entry<Integer,Lease> e:active.entrySet())ids.put(e.getKey(),e.getValue().display.getDisplay().getDisplayId());
         return ids;
     }
-    static synchronized void reconcile(Map<Integer,Integer> before, List<NativeTaskClient.Task> tasks, boolean withFrames) {
+    static synchronized boolean retainsConfig(NativeTaskClient.Task task){
+        Lease lease=active.get(task.id);
+        return lease!=null&&lease.component.equals(task.component)&&lease.configPinned;
+    }
+    static synchronized void configCleared(NativeTaskClient.Task task){
+        Lease lease=active.get(task.id);
+        if(lease!=null&&lease.component.equals(task.component))lease.configPinned=false;
+    }
+    static synchronized void reconcile(NativeTaskClient client,Map<Integer,Integer> before, List<NativeTaskClient.Task> tasks, boolean withFrames) {
         // Identity snapshots can identify a closed task, but cannot confirm restoration.
         // Keep the display container while the task exists; no destruction based on
         // logical frame visibility alone (it did not prove the surface was attached).
@@ -142,6 +160,12 @@ final class LiveBubbleDisplays {
             Lease lease = active.get(t.id);
             if (lease == null || lease.display.getDisplay().getDisplayId() != before.get(t.id)) continue;
             lease.missingReads = 0;
+            // Recents or an external launch can return a task without our
+            // restore command. Clear the scoped override once, using the same
+            // existing worker and exact task identity, not a new monitor.
+            if(t.display==0&&t.visible&&lease.configPinned&&lease.component.equals(t.component)){
+                if(client.action("clearLiveConfig",t,null))lease.configPinned=false;
+            }
             if (withFrames && t.display == 0 && t.visible && !t.frame.isEmpty() && lease.parked) {
                 lease.parked=false;
                 BubbleProcessPriority.drop(t.id);
