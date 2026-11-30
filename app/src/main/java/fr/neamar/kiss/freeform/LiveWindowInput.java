@@ -15,6 +15,8 @@ import java.util.concurrent.*;
 @androidx.annotation.RequiresApi(35)
 final class LiveWindowInput implements AutoCloseable {
     private static final long WARM_MILLIS=2500L;
+    private static volatile long lastInput;
+    static boolean recentInput(){return lastInput!=0 && android.os.SystemClock.elapsedRealtime()-lastInput<450L;}
     private static final ScheduledThreadPoolExecutor WORKER=new ScheduledThreadPoolExecutor(1,r->{
         Thread t=new Thread(r,"Smart S live input");t.setDaemon(true);return t;
     });
@@ -51,6 +53,7 @@ final class LiveWindowInput implements AutoCloseable {
             touching=true;
         }
         if(!touching)return;
+        lastInput=android.os.SystemClock.elapsedRealtime();
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)touching=false;
         // Coalesce before expensive conversion. The UI thread only copies the event.
         if(action==MotionEvent.ACTION_MOVE&&!queue.isEmpty()&&queue.peekLast().action==MotionEvent.ACTION_MOVE)

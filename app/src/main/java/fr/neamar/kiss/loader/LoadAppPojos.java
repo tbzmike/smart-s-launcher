@@ -115,15 +115,74 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
             if (isCancelled()) break;
             addResolvedLauncherCandidate(ctx, apps, seenPackages, resolveInfo, currentSerial, currentUser,
                     excludedAppList, excludedFromHistoryAppList, excludedShortcutsAppList, pm,
-                    currentRemembered);
+                    currentRemembered, true);
         }
 
-        if (indexDisabledApps) {
+        if (indexDisabledApps) recoverMissingFrozen(ctx, apps, seenPackages, currentSerial, currentUser,
+                excludedAppList, excludedFromHistoryAppList, excludedShortcutsAppList, pm, currentRemembered, true);
+
+        Map<String, AppRecord> customApps = DBHelper.getCustomAppData(ctx);
+        for (AppPojo app : apps) {
+            AppRecord customApp = customApps.get(app.getComponentName());
+            if (customApp != null && customApp.hasCustomName()) app.setName(customApp.name);
+        }
+
+        Log.i(TAG, (System.currentTimeMillis() - start) + " milliseconds to list canonical apps including frozen catalog");
+        return apps;
+    }
+
+    /**
+     * The system-wide sidebar is an explicit on-demand surface. Reuse the canonical index first,
+     * then recover only missing packages with the same discovery routines as the main provider.
+     * Do not change provider-owned relevance, start a loader, or write a second catalog.
+     */
+    public static List<AppPojo> sidebarSnapshot(Context context, List<AppPojo> indexed) {
+        Context ctx=context.getApplicationContext();
+        LoadAppPojos helper=new LoadAppPojos(ctx);
+        List<AppPojo> apps=new ArrayList<>();
+        Set<String> seenPackages=new HashSet<>();
+        UserManager manager=ContextCompat.getSystemService(ctx,UserManager.class);
+        if(manager==null)return apps;
+        android.os.UserHandle profile=Process.myUserHandle();
+        long serial=manager.getSerialNumberForUser(profile);
+        UserHandle user=new UserHandle(serial,profile);
+        fr.neamar.kiss.DataHandler data=KissApplication.getApplication(ctx).getDataHandler();
+        Set<String> excluded=data.getExcluded(),historyExcluded=data.getExcludedFromHistory(),shortcutsExcluded=data.getExcludedShortcutApps();
+        PackageManager pm=ctx.getPackageManager();
+        if(indexed!=null)for(AppPojo app:indexed){
+            if(!app.userHandle.isCurrentUser())continue;
+            if(!seenPackages.add(helper.packageKey(serial,app.packageName)))continue;
+            if(!app.isExcluded()&&!excluded.contains(app.getComponentName())
+                    &&!ctx.getPackageName().equals(app.packageName))apps.add(app);
+        }
+        Map<String,AppCatalogRecord> remembered=helper.rememberedForProfile(ctx,serial,new LinkedHashMap<>());
+        int existing=apps.size();
+        Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for(ResolveInfo candidate:pm.queryIntentActivities(launcher,PackageManager.MATCH_DISABLED_COMPONENTS))
+            helper.addResolvedLauncherCandidate(ctx,apps,seenPackages,candidate,serial,user,
+                    excluded,historyExcluded,shortcutsExcluded,pm,remembered,false);
+        helper.recoverMissingFrozen(ctx,apps,seenPackages,serial,user,excluded,historyExcluded,
+                shortcutsExcluded,pm,remembered,false);
+        Map<String,AppRecord> custom=DBHelper.getCustomAppData(ctx);
+        for(int i=existing;i<apps.size();i++){
+            AppPojo app=apps.get(i);
+            AppRecord record=custom.get(app.getComponentName());
+            if(record!=null&&record.hasCustomName())app.setName(record.name);
+        }
+        apps.removeIf(app->app.isExcluded()||ctx.getPackageName().equals(app.packageName));
+        return apps;
+    }
+
+    private void recoverMissingFrozen(Context ctx,List<AppPojo> apps,Set<String> seenPackages,
+            long currentSerial,UserHandle currentUser,Set<String> excludedAppList,
+            Set<String> excludedFromHistoryAppList,Set<String> excludedShortcutsAppList,
+            PackageManager pm,Map<String,AppCatalogRecord> currentRemembered,boolean persist) {
+        {
             // LauncherApps can hide packages disabled by IceBox/package-manager state. Enumerate every
             // installed package (including disabled ones), then ask PackageManager for that package's
             // launcher activity explicitly. Per-package queries recover apps that some ROMs omit from
             // the global launcher query while still respecting the real CATEGORY_LAUNCHER contract.
-            if (!waitForScrollIdle()) return apps;
+            if (!waitForScrollIdle()) return;
             List<ApplicationInfo> installed = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS);
             for (ApplicationInfo info : installed) {
                 if (isCancelled() || !waitForScrollIdle()) break;
@@ -135,7 +194,7 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 Intent perPackage = new Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_LAUNCHER)
                         .setPackage(info.packageName);
-                List<ResolveInfo> packageLaunchers = pm.queryIntentActivities(perPackage, flags);
+                List<ResolveInfo> packageLaunchers = pm.queryIntentActivities(perPackage, PackageManager.MATCH_DISABLED_COMPONENTS);
                 if (packageLaunchers == null || packageLaunchers.isEmpty()) continue;
 
                 // Preserve the existing one-canonical-app-per-package model. Prefer an exported
@@ -150,12 +209,12 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 if (chosen != null) {
                     addResolvedLauncherCandidate(ctx, apps, seenPackages, chosen, currentSerial, currentUser,
                             excludedAppList, excludedFromHistoryAppList, excludedShortcutsAppList, pm,
-                            currentRemembered);
+                            currentRemembered, persist);
                 }
             }
         }
 
-        if (indexDisabledApps) {
+        {
             // Persistent catalog is the final safety net. IceBox can hide a disabled package from both
             // LauncherApps and launcher-intent queries. Installed-but-hidden is a frozen state, never an
             // uninstall: retain the exact remembered app://package/activity identity.
@@ -167,7 +226,7 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 try {
                     info = pm.getApplicationInfo(remembered.packageName, PackageManager.MATCH_DISABLED_COMPONENTS);
                 } catch (PackageManager.NameNotFoundException e) {
-                    SmartStateStore.forgetPackage(ctx, remembered.packageName);
+                    if (persist) SmartStateStore.forgetPackage(ctx, remembered.packageName);
                     continue;
                 }
 
@@ -192,14 +251,6 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
 
         }
 
-        Map<String, AppRecord> customApps = DBHelper.getCustomAppData(ctx);
-        for (AppPojo app : apps) {
-            AppRecord customApp = customApps.get(app.getComponentName());
-            if (customApp != null && customApp.hasCustomName()) app.setName(customApp.name);
-        }
-
-        Log.i(TAG, (System.currentTimeMillis() - start) + " milliseconds to list canonical apps including frozen catalog");
-        return apps;
     }
 
     private void addResolvedLauncherCandidate(Context ctx, List<AppPojo> apps, Set<String> seenPackages,
@@ -208,7 +259,7 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                                               Set<String> excludedFromHistoryAppList,
                                               Set<String> excludedShortcutsAppList,
                                               PackageManager pm,
-                                              Map<String, AppCatalogRecord> rememberedForProfile) {
+                                              Map<String, AppCatalogRecord> rememberedForProfile,boolean persist) {
         ActivityInfo activity = resolveInfo == null ? null : resolveInfo.activityInfo;
         if (activity == null || activity.applicationInfo == null || !activity.exported) return;
         String packageKey = packageKey(serial, activity.packageName);
@@ -228,13 +279,16 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 label = activity.packageName;
             }
         }
-        boolean disabled = isPackageDisabled(pm, activity.applicationInfo) || !activity.enabled;
+        int componentState=pm.getComponentEnabledSetting(new android.content.ComponentName(activity.packageName,activity.name));
+        boolean disabled = isPackageDisabled(pm, activity.applicationInfo)
+                || (componentState!=PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    && (componentState!=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !activity.enabled));
         AppPojo app = createPojo(user, activity.packageName, activity.name,
                 label == null ? activity.packageName : label, disabled,
                 excludedAppList, excludedFromHistoryAppList, excludedShortcutsAppList);
         apps.add(app);
         seenPackages.add(packageKey);
-        rememberAppIfChanged(ctx, app, serial, rememberedForProfile);
+        if(persist)rememberAppIfChanged(ctx, app, serial, rememberedForProfile);
     }
 
     private boolean waitForScrollIdle() {

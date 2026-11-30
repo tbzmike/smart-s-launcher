@@ -918,6 +918,13 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
         return appProvider != null ? appProvider.getAllAppsWithoutExcluded() : null;
     }
 
+    /** Read-only provider snapshot; sidebar recovery runs on its existing worker. */
+    public List<AppPojo> getSidebarApplications() {
+        AppProvider provider=getAppProvider();
+        return fr.neamar.kiss.loader.LoadAppPojos.sidebarSnapshot(context,
+                provider==null?null:provider.snapshotForSidebar());
+    }
+
     /**
      * Return all pinned shortcuts
      *

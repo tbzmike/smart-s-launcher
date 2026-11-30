@@ -93,6 +93,14 @@ public final class FreeformOverlayService extends Service {
         }
     }
     private final Runnable poll = this::refresh;
+    private long periodicDeadline;
+    private final Runnable periodicPoll=this::periodicRefresh;
+    private void periodicRefresh(){
+        if(LiveWindowInput.recentInput() && android.os.SystemClock.elapsedRealtime()<periodicDeadline){
+            main.postDelayed(periodicPoll,250);return;
+        }
+        refresh();
+    }
     private Context windowContext;
     private BubbleFolder folder;
     private WindowManager wm;
@@ -103,7 +111,7 @@ public final class FreeformOverlayService extends Service {
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             screenReady = isScreenReady();
-            if (!screenReady) { main.removeCallbacks(poll); removeOverlays(); }
+            if (!screenReady) { main.removeCallbacks(poll); main.removeCallbacks(periodicPoll); removeOverlays(); }
             else requestRefresh();
         }
     };
@@ -312,13 +320,16 @@ public final class FreeformOverlayService extends Service {
     }
 
     private void requestRefresh() {
-        main.removeCallbacks(poll);
+        main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
         if (!destroyed && !stopping) main.post(poll);
     }
 
     private void later(long millis) {
-        main.removeCallbacks(poll);
-        if (!destroyed && !stopping && screenReady) main.postDelayed(poll, millis);
+        main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
+        if (!destroyed && !stopping && screenReady) {
+            periodicDeadline=SystemClock.elapsedRealtime()+millis+1500;
+            main.postDelayed(periodicPoll,millis);
+        }
     }
 
     private void refresh() {
@@ -401,7 +412,7 @@ public final class FreeformOverlayService extends Service {
             return;
         }
         stopping = true;
-        main.removeCallbacks(poll);
+        main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
         removeOverlays();
         worker.execute(() -> {
             boolean restored;
@@ -1169,7 +1180,7 @@ public final class FreeformOverlayService extends Service {
         busy = true;
         LiveMiniWindow live=miniatures.get(task.id);
         if(live!=null)live.input.cancel();
-        main.removeCallbacks(poll);
+        main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
         // Do not leave standalone border strips on the old surface while Android reparents it.
         if ("minimize".equals(action) || "maximize".equals(action) || "close".equals(action)) {
             Decoration decor = decorations.remove(task.id);

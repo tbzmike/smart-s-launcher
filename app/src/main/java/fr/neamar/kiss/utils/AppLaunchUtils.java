@@ -68,18 +68,24 @@ public final class AppLaunchUtils {
                                                  ComponentName savedActivity,
                                                  boolean exactRequired,
                                                  Consumer<Boolean> onComplete) {
+        ensurePackageEnabledAsync(context,packageName,savedActivity,exactRequired,false,onComplete);
+    }
+
+    /** The user explicitly selected a frozen app in the floating sidebar; authorize only that target. */
+    public static void ensurePackageEnabledAsync(Context context,String packageName,ComponentName savedActivity,
+            boolean exactRequired,boolean explicitSidebar,Consumer<Boolean> onComplete) {
         Context app = context.getApplicationContext();
         try {
             ENABLE_EXECUTOR.execute(() -> {
                 boolean enabled = false;
                 try {
-                    enabled = ensurePackageEnabled(app, packageName);
+                    enabled = ensurePackageEnabled(app, packageName,explicitSidebar);
                     if (enabled && savedActivity != null
                             && packageName.equals(savedActivity.getPackageName())) {
                         // Preserve app-level fallback after an Activity rename, but never
                         // report an unavailable exact shortcut Activity as launchable.
                         boolean componentEnabled =
-                                reenableDisabledLauncherComponent(app, savedActivity);
+                                reenableDisabledLauncherComponent(app, savedActivity,explicitSidebar);
                         if (exactRequired) enabled = componentEnabled;
                     }
                 } catch (RuntimeException e) {
@@ -113,7 +119,7 @@ public final class AppLaunchUtils {
     }
 
     private static boolean reenableDisabledLauncherComponent(
-            Context app, ComponentName component) {
+            Context app, ComponentName component,boolean explicitSidebar) {
         if (isActivityEnabledNow(app, component)) return true;
         try {
             // An app update may have removed a saved component. Do not create or
@@ -124,7 +130,7 @@ public final class AppLaunchUtils {
             // Global root-mode controls unrelated root launcher features; it must not
             // silently defeat the separate auto-enable option selected by the user.
             if (!FrozenAutoEnablePolicy.canEnable(
-                    FrozenAppPreferences.autoEnable(app),
+                    explicitSidebar || FrozenAppPreferences.autoEnable(app),
                     () -> KissApplication.getApplication(app)
                             .getRootHandler().isRootAvailable())) return false;
             int userId = Process.myUid() / ANDROID_UID_USER_RANGE;
@@ -217,13 +223,17 @@ public final class AppLaunchUtils {
 
     /** Enable a frozen current-user package without launching it. */
     public static boolean ensurePackageEnabled(Context context, String packageName) {
+        return ensurePackageEnabled(context,packageName,false);
+    }
+
+    private static boolean ensurePackageEnabled(Context context,String packageName,boolean explicitSidebar) {
         if (context == null || packageName == null || packageName.isEmpty()) return false;
         // Frozen/hidden apps can disappear from PackageManager queries. A saved known
         // package identity should be offered to the authorised root enable command;
         // the pm exit status and fresh query decide whether it actually exists.
         if (isPackageEnabledNow(context, packageName)) return true;
         if (!FrozenAutoEnablePolicy.canEnable(
-                FrozenAppPreferences.autoEnable(context),
+                explicitSidebar || FrozenAppPreferences.autoEnable(context),
                 () -> KissApplication.getApplication(context)
                         .getRootHandler().isRootAvailable())) {
             Log.w("AppLaunchUtils",

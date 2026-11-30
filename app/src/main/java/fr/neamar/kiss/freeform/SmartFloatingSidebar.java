@@ -145,7 +145,7 @@ final class SmartFloatingSidebar {
             });
         }
         LinearLayout tabs=new LinearLayout(context);tabs.setOrientation(LinearLayout.HORIZONTAL);
-        for(String name:new String[]{"All","Fav","Recent","Running"}){
+        for(String name:new String[]{"All","Fav","Recent","Running","Frozen"}){
             TextView tab=new TextView(context);tab.setText(name);tab.setTextColor(Color.WHITE);tab.setTextSize(11);tab.setGravity(Gravity.CENTER);
             tab.setOnClickListener(v->{section=name;filter();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(42),1));
@@ -155,7 +155,7 @@ final class SmartFloatingSidebar {
         adapter=new ArrayAdapter<AppPojo>(context,android.R.layout.simple_list_item_1,new ArrayList<>()){
             @Override public View getView(int position,View convert,ViewGroup parent){
                 TextView row=(TextView)super.getView(position,convert,parent);
-                AppPojo app=getItem(position);row.setText(app.getName());row.setTextColor(Color.WHITE);
+                AppPojo app=getItem(position);row.setText(app.getName()+(app.isDisabled()?"  · Frozen":""));row.setTextColor(Color.WHITE);
                 row.setPadding(dp(8),dp(10),dp(8),dp(10));row.setCompoundDrawablePadding(dp(10));
                 android.graphics.drawable.Drawable icon=icons.get(app.id);
                 if(icon==null){
@@ -164,6 +164,7 @@ final class SmartFloatingSidebar {
                     if(icon!=null){icon.setBounds(0,0,dp(26),dp(26));icons.put(app.id,icon);}
                 }
                 row.setCompoundDrawablesRelative(icon,null,null,null);
+                row.setAlpha(app.isDisabled()?0.72f:1f);
                 return row;
             }
         };
@@ -172,7 +173,8 @@ final class SmartFloatingSidebar {
             if(!allowed()||adapter==null)return;
             long now=android.os.SystemClock.elapsedRealtime();if(lastLaunch!=0&&now-lastLaunch<1200)return;lastLaunch=now;
             AppPojo selected=adapter.getItem(position);if(selected==null)return;
-            AppResult result=(AppResult)Result.fromPojo(null,selected);
+            Pojo canonical=KissApplication.getApplication(context).getDataHandler().getPojo(selected.getHistoryId());
+            AppResult result=(AppResult)Result.fromPojo(null,canonical instanceof AppPojo?canonical:selected);
             if(prefs.getBoolean("smart-sidebar-autoclose",true))close();
             result.launchFromSidebar(context);
         });
@@ -184,9 +186,15 @@ final class SmartFloatingSidebar {
         worker.execute(()->{
             try {
             DataHandler data=KissApplication.getApplication(context).getDataHandler();
-            List<AppPojo> source=data.getApplicationsWithoutExcluded();
+            List<AppPojo> source=data.getSidebarApplications();
             List<AppPojo> apps=new ArrayList<>();
-            if(source!=null)for(AppPojo app:source)if(app.userHandle.isCurrentUser()&&!app.packageName.equals(context.getPackageName()))apps.add(app);
+            if(source!=null)for(AppPojo app:source)if(app.userHandle.isCurrentUser()&&!app.packageName.equals(context.getPackageName())){
+                boolean disabled=!fr.neamar.kiss.utils.AppLaunchUtils.isActivityEnabledNow(context,app.getComponent());
+                AppPojo row=new AppPojo(app.id,app.packageName,app.activityName,app.userHandle,
+                        app.isExcluded(),app.isExcludedFromHistory(),app.isExcludedShortcuts(),disabled);
+                row.setName(app.getName());
+                apps.add(row);
+            }
             apps.sort(Comparator.comparing(AppPojo::getName,String.CASE_INSENSITIVE_ORDER));
             Set<String> fav=new HashSet<>(),rec=new LinkedHashSet<>();
             for(Pojo p0:data.getFavoritesIncludingDisabled())fav.add(p0.getHistoryId());
@@ -209,6 +217,7 @@ final class SmartFloatingSidebar {
             if("Fav".equals(section)&&!favorites.contains(app.getHistoryId()))continue;
             if("Recent".equals(section)&&!recent.contains(app.getHistoryId()))continue;
             if("Running".equals(section)&&!running.contains(app.packageName))continue;
+            if("Frozen".equals(section)&&!app.isDisabled())continue;
             if(!term.isEmpty()&&!app.getName().toLowerCase(Locale.ROOT).contains(term)&&!app.packageName.toLowerCase(Locale.ROOT).contains(term))continue;
             selected.add(app);
         }

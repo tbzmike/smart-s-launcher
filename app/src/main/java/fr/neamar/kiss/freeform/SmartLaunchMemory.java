@@ -17,7 +17,7 @@ public final class SmartLaunchMemory {
         return valid(id) && (PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREFIX+id, false)
                 || sidebarPinned(context,id));
     }
-    private static boolean sidebarPinned(Context context,String id){
+    public static boolean sidebarPinned(Context context,String id){
         return valid(id)&&PreferenceManager.getDefaultSharedPreferences(context).getBoolean(SIDEBAR_PREFIX+id,false);
     }
     public static boolean shouldFloat(Context context, String id) {

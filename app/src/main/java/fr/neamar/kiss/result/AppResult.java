@@ -341,8 +341,9 @@ public class AppResult extends ResultWithTags<AppPojo> {
             Toast.makeText(context, R.string.freeform_root_required, Toast.LENGTH_LONG).show();
             return;
         }
+        boolean explicitSidebar=sidebar||fr.neamar.kiss.freeform.SmartLaunchMemory.sidebarPinned(context,pojo.getHistoryId());
         boolean frozen = !AppLaunchUtils.isActivityEnabledNow(context, getClassName());
-        if (frozen && !FrozenAppPreferences.autoEnable(context)) {
+        if (frozen && !explicitSidebar && !FrozenAppPreferences.autoEnable(context)) {
             Toast.makeText(context, R.string.freeform_frozen, Toast.LENGTH_LONG).show();
             return;
         }
@@ -353,7 +354,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             ((fr.neamar.kiss.MainActivity)context).hideKeyboard();
         if (frozen) {
             AppLaunchUtils.ensurePackageEnabledAsync(context, pojo.packageName, getClassName(),
-                    true, enabled -> {
+                    true, explicitSidebar, enabled -> {
                         if (!enabled) {
                             finishFreeformRequest();
                             Toast.makeText(context, R.string.freeform_failed, Toast.LENGTH_LONG).show();

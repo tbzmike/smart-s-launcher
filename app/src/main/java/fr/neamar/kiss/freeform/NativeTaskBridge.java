@@ -580,6 +580,8 @@ public final class NativeTaskBridge {
 
     private static Object exactTask(Class<?> atm,Object service,int id,String component,int user) throws Exception {
         for(Object item:tasks(atm,service)){
+            // Avoid constructing JSON and querying unrelated virtual displays for each candidate.
+            if(item.getClass().getField("taskId").getInt(item)!=id)continue;
             JSONObject row=describe(item);
             if(row!=null&&row.getInt("id")==id&&row.getInt("user")==user&&row.getInt("type")==1
                     &&component.equals(row.getString("component")))return item;

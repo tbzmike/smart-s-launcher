@@ -430,6 +430,8 @@ public class AppProvider extends Provider<AppPojo>
         }
     }
 
+    public List<AppPojo> snapshotForSidebar() { return new ArrayList<>(getPojos()); }
+
     public List<AppPojo> getAllApps() {
         List<AppPojo> pojos = getPojos(); List<AppPojo> records = new ArrayList<>(pojos.size());
         for (AppPojo pojo : pojos) { pojo.relevance = 0; records.add(pojo); }
