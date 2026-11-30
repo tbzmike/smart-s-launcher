@@ -1189,6 +1189,75 @@ public final class FreeformRealGesture207Test {
         }
     }
 
+    @Test public void nativeKeyboardInputFromLiveWindow() throws Exception {
+        SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
+        boolean oldRoot=prefs.getBoolean("root-mode",false),oldLive=FreeformMinimizeStyle.live(app);
+        assertTrue(prefs.edit().putBoolean("root-mode",true).commit());
+        FreeformMinimizeStyle.set(app,true);installRootTransport();
+        android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+        int oldFlags=info.flags;
+        info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(info);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            usable=area();
+            scenario.onActivity(activity->assertTrue(FreeformOverlayService.prepare(activity)));
+            shell("am force-stop "+PKG);
+            shell("am start -W --windowingMode 5 -n "+COMPONENT+" --ez keyboard_fixture true");
+            id=task(await("keyboard fixture exists",d->task(d)!=null)).getInt("id");
+            assertEquals(FreeformOverlayService.OPEN_VERIFIED,FreeformOverlayService.openManaged(app,ComponentName.unflattenFromString(COMPONENT)));
+            Rect live=liveOverlay(false);
+            // The keyboard button precedes the four existing right-hand controls.
+            tap(live.right-dp(148),live.top+dp(20));
+            JSONObject nativeWindow=await("exact live task returns as native editable floating window",d->attached(d)
+                    &&task(d).getInt("display")==0&&task(d).getInt("id")==id);
+            Rect prior=bounds(task(nativeWindow));
+            Rect editor=null;
+            long editorEnd=SystemClock.elapsedRealtime()+12000;
+            do{
+                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
+                    android.view.accessibility.AccessibilityNodeInfo root=window.getRoot();
+                    if(root==null)continue;
+                    for(android.view.accessibility.AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText("Keyboard input fixture")){
+                        if(!node.isEditable()||!PKG.contentEquals(node.getPackageName()))continue;
+                        Rect rect=new Rect();node.getBoundsInScreen(rect);if(!rect.isEmpty()){editor=rect;break;}
+                    }
+                    if(editor!=null)break;
+                }
+                if(editor==null)SystemClock.sleep(100);
+            }while(editor==null&&SystemClock.elapsedRealtime()<editorEnd);
+            assertNotNull("Real floating application editor is visible",editor);
+            tap(editor.centerX(),editor.centerY());
+            boolean keyboard=false;
+            long imeEnd=SystemClock.elapsedRealtime()+12000;
+            do{
+                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
+                    if(window.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD){
+                        Rect rect=new Rect();window.getBoundsInScreen(rect);
+                        if(!rect.isEmpty()){keyboard=true;break;}
+                    }
+                }
+                if(!keyboard)SystemClock.sleep(100);
+            }while(!keyboard&&SystemClock.elapsedRealtime()<imeEnd);
+            assertTrue("Actual Android input method window is visible",keyboard);
+            shell("input text keyboard233");
+            long typedEnd=SystemClock.elapsedRealtime()+5000;
+            boolean typed=false;
+            do{
+                typed=shell("logcat -d -s SmartImeFixture:I").contains("verified "+id);
+                if(!typed)SystemClock.sleep(100);
+            }while(!typed&&SystemClock.elapsedRealtime()<typedEnd);
+            assertTrue("Text reached the same floating task",typed);
+            shell("input keyevent KEYCODE_BACK");
+            await("IME dismissal restores previous native popup geometry",d->attached(d)
+                    &&FreeformGeometry.near(bounds(task(d)),prior,dp(8)));
+        }finally{
+            shell("am force-stop "+PKG);app.stopService(new android.content.Intent(app,FreeformOverlayService.class));
+            instrumentation.waitForIdleSync();FreeformTestTransport.install(null);
+            prefs.edit().putBoolean("root-mode",oldRoot).commit();FreeformMinimizeStyle.set(app,oldLive);
+            info.flags=oldFlags;ui.setServiceInfo(info);
+        }
+    }
+
     @Test public void actualGestureKeepsAppAndControlsTogetherAndMaximizes() throws Exception {
         assertEquals("Root test transport is not available", "0", shell("su 0 id -u").trim());
         assertTrue("Overlay app-op not granted in isolated emulator", Settings.canDrawOverlays(app));
@@ -1267,6 +1336,18 @@ public final class FreeformRealGesture207Test {
             JSONObject restored = await("same task restored with previous geometry", doc ->
                     attached(doc) && FreeformGeometry.near(frame(task(doc)), saved, dp(8)));
             settledEvidence("restored-from-fullscreen.png", saved);
+            // The icon presentation must also work after maximizing and pressing real Home.
+            Rect maximizeAgain=decoration(restored,"title");
+            tap(maximizeAgain.right-dp(60),maximizeAgain.centerY());
+            await("native maximized before Home",d->task(d)!=null&&task(d).getInt("id")==id
+                    &&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
+            shell("input keyevent KEYCODE_HOME");
+            JSONObject homeBubble=await("Home returns native maximized task to its icon",d->task(d)!=null
+                    &&task(d).getInt("id")==id&&task(d).getInt("display")>0&&decoration(d,"bubble")!=null);
+            Rect homeIcon=decoration(homeBubble,"bubble");
+            tap(homeIcon.centerX(),homeIcon.centerY());
+            restored=await("Home icon restores previous popup",d->attached(d)
+                    &&FreeformGeometry.near(frame(task(d)),saved,dp(8)));
             title = decoration(restored, "title");
             SystemClock.sleep(900);
             title = decoration(await("current title at minimize tap", this::attached), "title");

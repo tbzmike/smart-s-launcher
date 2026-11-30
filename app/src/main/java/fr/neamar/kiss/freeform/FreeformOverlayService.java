@@ -391,7 +391,7 @@ public final class FreeformOverlayService extends Service {
         worker.execute(() -> {
             FreeformSession.Snapshot snapshot;
             try {
-                if(visibilityChange||hide)FreeformSession.temporaryVisibility(this,area,hide);
+                if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
                 if(home&&snapshot!=null&&FreeformSession.homeFocused(snapshot)){
                     if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot))
@@ -694,7 +694,7 @@ public final class FreeformOverlayService extends Service {
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setBackgroundColor(0xff20252e);
             ImageView icon=new ImageView(windowContext);icon.setImageDrawable(nativeIcon(task));
-            bar.addView(icon,new LinearLayout.LayoutParams(dp(28),dp(36)));
+            bar.addView(icon,new LinearLayout.LayoutParams(dp(20),dp(36)));
             TextView label=new TextView(windowContext);label.setText(nativeLabel(task));label.setTextColor(Color.WHITE);
             label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
             bar.addView(label,new LinearLayout.LayoutParams(0,dp(36),1f));
@@ -740,7 +740,7 @@ public final class FreeformOverlayService extends Service {
             // A live texture is not a native editable Android window. Transfer the
             // exact task to a native freeform window for the platform's real input connection.
             TextView keyboard=control("⌨",R.string.freeform_keyboard,()->operate(task,"nativeInput",null));
-            bar.addView(keyboard,2,new LinearLayout.LayoutParams(dp(32),dp(36)));
+            bar.addView(keyboard,2,new LinearLayout.LayoutParams(dp(20),dp(36)));
             View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
             icon.setOnTouchListener(move);label.setOnTouchListener(move);
             grip.setOnTouchListener(localGesture(true,false));

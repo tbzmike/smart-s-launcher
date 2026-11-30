@@ -91,6 +91,8 @@ public final class FullscreenBubbleService extends AccessibilityService {
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity).edit()
                     .putBoolean(SWITCHER_ENABLED,next).apply();
             instance.pendingForeground.clear();
+            // A read already in flight may contain foreground tracking from the old mode.
+            instance.taskGeneration++;
             instance.schedule();
             Toast.makeText(activity,next?"Fullscreen bubbles enabled":"Fullscreen bubbles disabled; sidebar remains independent.",Toast.LENGTH_SHORT).show();
             return;
@@ -200,6 +202,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
     }
     private void readTasks() {
         if (reading) { dirty = true; return; }
+        if(!switcherEnabled(this)&&!needsRecovery()&&(sidebar==null||!sidebar.wantsRunningTasks()))return;
         reading = true;
         final long generation=taskGeneration;
         worker.execute(() -> {

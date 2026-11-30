@@ -23,6 +23,7 @@
     <string name="floating_style_icon">App-icon bubbles (native floating windows)</string>
     <string name="floating_style_live">Live miniature windows</string>
     <string name="floating_style_next">Live miniature mode also applies when you next minimize or reopen an existing native floating window. Existing live windows keep their display until closed.</string>
+    <string name="floating_controls_accessibility_label">Smart S floating controls</string>
     <string name="freeform_keyboard">Use native keyboard input in this floating app</string>
     <string name="freeform_miniaturize">Minimize to live miniature</string>
     <string name="freeform_live_unavailable">Live window unavailable. Restore all and stop to recover the task.</string>

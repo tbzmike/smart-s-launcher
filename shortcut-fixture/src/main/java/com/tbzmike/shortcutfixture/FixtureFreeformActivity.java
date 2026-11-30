@@ -52,6 +52,22 @@ public final class FixtureFreeformActivity extends Activity {
         label.setOnClickListener(v -> android.util.Log.i("SmartMiniFixture","tap "+getTaskId()+" "+getDisplay().getDisplayId()));
         android.widget.FrameLayout layout=new android.widget.FrameLayout(this);
         layout.addView(label,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        if(getIntent().getBooleanExtra("keyboard_fixture",false)){
+            android.widget.EditText editor=new android.widget.EditText(this);
+            editor.setSingleLine(true);editor.setHint("Keyboard input fixture");
+            editor.setTextColor(android.graphics.Color.BLACK);editor.setBackgroundColor(android.graphics.Color.WHITE);
+            int height=Math.round(56*getResources().getDisplayMetrics().density);
+            layout.setFocusableInTouchMode(true);
+            layout.addView(editor,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.TOP));
+            layout.requestFocus();
+            editor.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){
+                    if("keyboard233".contentEquals(s))android.util.Log.i("SmartImeFixture","verified "+getTaskId());
+                }
+                public void afterTextChanged(android.text.Editable value){}
+            });
+        }
         setContentView(layout);
         int clip=getResources().getIdentifier("bubble_playback","raw",getPackageName());
         if(clip!=0){
