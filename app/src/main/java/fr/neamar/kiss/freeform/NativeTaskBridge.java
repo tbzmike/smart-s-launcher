@@ -170,7 +170,7 @@ public final class NativeTaskBridge {
                         .put("decorations", decorations));
                 return;
             }
-            if (args.length != 8) throw new IllegalArgumentException("Malformed task operation");
+            if (!FullscreenConfigRetention.validOperationArguments(args)) throw new IllegalArgumentException("Malformed task operation");
             int id = Integer.parseInt(args[2]);
             String component = args[3];
             Object selected = null;

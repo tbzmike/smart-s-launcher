@@ -29,6 +29,17 @@ public final class FullscreenConfigRetentionHostTest {
         check(!FullscreenConfigRetention.needsLaunch(8,8));
         check(FullscreenConfigRetention.needsLaunch(8,0));
         check(FullscreenConfigRetention.needsLaunch(0,0));
-        System.out.println("PASS: exact metrics, reset, invalid input, unsupported API atomic preparation, four launch-route checks");
+        for (String action : new String[]{"minimize","restore","restorePinned","maximize","resize","resizePinned",
+                "focus","focusPinned","unpin","back","close","switchFullscreen","closeFullscreen","liveBack",
+                "clearLiveConfig","parkFullscreenLive","live"}) {
+            String base=action+" 0 42 com.test/.Activity 0 0 100 100";
+            check(FullscreenConfigRetention.validOperationArguments((base+FullscreenConfigRetention.restoreConfigSuffix(false)).split(" ")));
+            boolean restore=action.equals("restore")||action.equals("restorePinned")||action.equals("maximize")||action.equals("switchFullscreen");
+            check(FullscreenConfigRetention.validOperationArguments((base+FullscreenConfigRetention.restoreConfigSuffix(true)).split(" "))==restore);
+            check(!FullscreenConfigRetention.validOperationArguments((base+" 0").split(" ")));
+            check(!FullscreenConfigRetention.validOperationArguments((base+" 1 1").split(" ")));
+            check(!FullscreenConfigRetention.validOperationArguments((action+" 0 42 com.test/.Activity 0 0 100").split(" ")));
+        }
+        System.out.println("PASS: exact metrics, reset, invalid input, unsupported API atomic preparation, four launch-route checks and 85 protocol checks");
     }
 }

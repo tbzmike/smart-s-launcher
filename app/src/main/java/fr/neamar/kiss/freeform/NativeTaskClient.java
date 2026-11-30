@@ -113,7 +113,8 @@ final class NativeTaskClient {
         long retention=returning?LiveBubbleDisplays.retainedGeneration(task):0L;
         boolean clear=retention!=0L;
         JSONObject result=invoke(action, " " + task.id + " " + quote(task.component)
-                + " " + rect.left + " " + rect.top + " " + rect.right + " " + rect.bottom+" "+(clear?1:0));
+                + " " + rect.left + " " + rect.top + " " + rect.right + " " + rect.bottom
+                + FullscreenConfigRetention.restoreConfigSuffix(clear));
         if(clear&&result!=null&&result.optBoolean("ok"))LiveBubbleDisplays.configCleared(task,retention);
         return result;
     }

@@ -6,6 +6,17 @@ import java.lang.reflect.Method;
 final class FullscreenConfigRetention {
     private FullscreenConfigRetention() {}
 
+    // Preserve the original wire shape for all ordinary task operations.
+    // Only a restore operation may request removal of a retained configuration.
+    static boolean validOperationArguments(String[] args) {
+        if (args.length == 8) return true;
+        if (args.length != 9 || !"1".equals(args[8])) return false;
+        return args[0].equals("restore") || args[0].equals("restorePinned")
+                || args[0].equals("maximize") || args[0].equals("switchFullscreen");
+    }
+
+    static String restoreConfigSuffix(boolean clear) { return clear ? " 1" : ""; }
+
     static boolean valid(int width, int height, int smallest) {
         return width > 0 && height > 0 && smallest > 0;
     }
