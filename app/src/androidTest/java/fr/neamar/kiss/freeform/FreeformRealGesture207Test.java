@@ -468,6 +468,21 @@ public final class FreeformRealGesture207Test {
         await("Remaining card closes independently",d->!d.getJSONArray("tasks").toString().contains(second));
     }
 
+    @Test public void savedGeometryAndSwipeDirectionAreIndependent(){
+        String component="test.232/.Window",key="floating-layout:"+component;
+        SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
+        Rect area=new Rect(0,0,1000,1800),custom=new Rect(120,200,700,1100);
+        try{
+            FreeformSession.rememberPopup(app,new FreeformSession.Entry(-1,component,custom));
+            assertEquals(custom,FreeformSession.defaultPopup(app,component,area));
+            assertFalse(custom.equals(FreeformSession.defaultPopup(app,"test.232/.Other",area)));
+            assertTrue(BubbleMenu.quickUp(0,-250,200,1f));
+            assertFalse(BubbleMenu.quickUp(0,-250,900,1f));
+            assertFalse(BubbleMenu.quickUp(240,-250,200,1f));
+            assertFalse(BubbleMenu.quickUp(0,250,200,1f));
+            assertFalse(BubbleMenu.quickUp(0,-30,100,1f));
+        }finally{prefs.edit().remove(key).apply();}
+    }
     @Test public void launchMemoryIsExactAndSurvivesDisableUntilManualClear(){
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean original=SmartLaunchMemory.enabled(app);
@@ -1253,7 +1268,7 @@ public final class FreeformRealGesture207Test {
             tap(titleAgain.right - dp(100),titleAgain.centerY());
             JSONObject minimizedAgain = await("minimized again", d -> decoration(d,"bubble") != null);
             Rect action=longPressMenu(decoration(minimizedAgain,"bubble"));
-            tap(action.centerX(),action.centerY());
+            tap(action.centerX(),action.top+action.height()/8);
             await("bubble restores the same popup, not a duplicate", doc ->
                     attached(doc) && decoration(doc, "bubble") == null
                             && FreeformGeometry.near(frame(task(doc)), saved, dp(8)));

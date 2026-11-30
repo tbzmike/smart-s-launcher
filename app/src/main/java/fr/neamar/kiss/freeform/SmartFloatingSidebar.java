@@ -72,8 +72,8 @@ final class SmartFloatingSidebar {
                 &&Settings.canDrawOverlays(context)&&!TemporaryFloatingVisibility.hidden();
     }
     void sync(){
-        if(!allowed()){close();dropHandle();return;}
-        if(handle!=null&&handle.isAttachedToWindow())return;
+        if(!allowed()){if(panel!=null)close();if(handle!=null||main.hasCallbacks(recoverHandle))dropHandle();return;}
+        if(handle!=null&&(handle.isAttachedToWindow()||handle.getParent()!=null))return;
         if(handle!=null)dropHandle();
         TextView h=new TextView(context);
         h.setText(left()?"›":"‹");h.setTextSize(17);h.setGravity(Gravity.CENTER);h.setTextColor(Color.WHITE);
@@ -116,7 +116,7 @@ final class SmartFloatingSidebar {
         if(!prefs.getBoolean("smart-sidebar-enabled",false))return;
         Set<String> next=new HashSet<>();
         for(NativeTaskClient.Task t:tasks)if(t.user==NativeTaskClient.USER&&t.type==1)next.add(t.pkg);
-        if(!next.equals(running)){running=next;if(panel!=null&&"Running".equals(section))filter();}
+        if(!next.equals(running)){running=next;if(panel!=null&&"Running".equals(section)){rememberScroll();filter();restoreScroll();}}
         sync();
     }
     private WindowManager.LayoutParams params(int width,int height,boolean focus,String title){

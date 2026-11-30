@@ -362,7 +362,7 @@ public final class FreeformOverlayService extends Service {
         worker.execute(() -> {
             FreeformSession.Snapshot snapshot;
             try {
-                if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
+                if(visibilityChange||hide)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
             }
             catch (RuntimeException failure) { snapshot = null; }
@@ -379,6 +379,7 @@ public final class FreeformOverlayService extends Service {
                     return;
                 }
                 if (state == null) {
+                    if(visibilityChange)visibilityPending=true;
                     // No stale control may operate after a failed identity query.
                     removeOverlays();
                     later(6000);
@@ -516,17 +517,6 @@ public final class FreeformOverlayService extends Service {
         return button;
     }
 
-    private boolean coveredByHigherTask(List<NativeTaskClient.Task> tasks, int index, Rect target) {
-        for (int i = 0; i < index; i++) {
-            NativeTaskClient.Task other = tasks.get(i);
-            Rect frame = other.frame.isEmpty() ? other.bounds : other.frame;
-            // A visible always-on-top popup is above normal fullscreen apps even
-            // when getTasks() lists their more recently focused task first.
-            if (other.display == 0 && other.visible && other.mode != 1 && other.type != 2 && Rect.intersects(frame, target)) return true;
-        }
-        return false;
-    }
-
     private void render(FreeformSession.Snapshot state) {
         if (destroyed || stopping || !screenReady || wm == null || dragging > 0) return;
         Rect area;
@@ -555,7 +545,7 @@ public final class FreeformOverlayService extends Service {
         signature = next;
         boolean ok = true;
         int bubbleIndex = 0;
-        // Back-to-front order for independent title bars. Suppress controls over occluded apps.
+        // Back-to-front order keeps controls available for each visible managed app.
         for (int i = state.tasks.size() - 1; i >= 0; i--) {
             NativeTaskClient.Task task = state.tasks.get(i);
             FreeformSession.Entry entry = state.entries.get(task.id);
