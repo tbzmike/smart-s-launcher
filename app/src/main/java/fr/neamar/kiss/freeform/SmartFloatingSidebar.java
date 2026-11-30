@@ -57,6 +57,9 @@ public final class SmartFloatingSidebar {
                 else sidebar.sync();
             }
         }, filter, Context.RECEIVER_NOT_EXPORTED);
+        app.getSystemService(android.app.AppOpsManager.class).startWatchingMode(
+                android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, app.getPackageName(),
+                (op, pkg) -> sidebar.main.post(sidebar::sync));
         refreshHandle();
     }
 

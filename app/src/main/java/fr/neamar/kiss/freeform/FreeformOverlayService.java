@@ -88,12 +88,14 @@ public final class FreeformOverlayService extends Service {
     // Only an explicit Home delivery may authorize parking the last verified
     // managed fullscreen task even if the ROM keeps that task focused.
     private NativeTaskClient.Task lastMaximized;
+    private NativeTaskClient.Task maximizing;
     private NativeTaskClient.Task homeTarget;
     public static void onHomePressed(Context context){
         homeUntil=SystemClock.elapsedRealtime()+10000;
         FreeformOverlayService service=active.get();
         if(service!=null&&!service.destroyed){
-            if(service.lastMaximized!=null)service.homeTarget=service.lastMaximized;
+            NativeTaskClient.Task target = service.maximizing != null ? service.maximizing : service.lastMaximized;
+            if(target!=null)service.homeTarget=target;
             service.requestRefresh();
         }
         else if(FreeformSession.hasJournal(context))resumeIfNeeded(context);
@@ -144,6 +146,10 @@ public final class FreeformOverlayService extends Service {
     private String signature = "";
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_CLOSE_SYSTEM_DIALOGS.equals(intent.getAction())) {
+                if ("homekey".equals(intent.getStringExtra("reason"))) onHomePressed(context);
+                return;
+            }
             screenReady = isScreenReady();
             if (!screenReady) { main.removeCallbacks(poll); main.removeCallbacks(periodicPoll); removeOverlays(); }
             else requestRefresh();
@@ -320,6 +326,7 @@ public final class FreeformOverlayService extends Service {
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
         registerReceiver(screen, filter, Context.RECEIVER_NOT_EXPORTED);
         receiverRegistered = true;
         screenReady = isScreenReady();
@@ -1320,6 +1327,7 @@ public final class FreeformOverlayService extends Service {
         catch (RuntimeException unavailable) { return; }
         if (area.isEmpty()) return;
         busy = true;
+        if ("maximize".equals(action)) maximizing = task;
         LiveMiniWindow live=miniatures.get(task.id);
         if(live!=null)live.input.cancel();
         main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
@@ -1343,7 +1351,13 @@ public final class FreeformOverlayService extends Service {
             try { ok = FreeformSession.operate(this, task.id, task.component, action, bounds, area); }
             catch (RuntimeException failure) { ok = false; }
             final boolean result = ok;
-            main.post(() -> complete(result, false));
+            main.post(() -> {
+                if ("maximize".equals(action)) {
+                    if (result) lastMaximized = task;
+                    maximizing = null;
+                }
+                complete(result, false);
+            });
         });
     }
 

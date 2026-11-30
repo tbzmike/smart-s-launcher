@@ -91,6 +91,7 @@ else
   adb install -r -g app/build/outputs/apk/debug/app-debug.apk
   adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 fi
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell appops set com.tbzmike.smartslauncher.debug SYSTEM_ALERT_WINDOW allow
 adb shell am force-stop com.tbzmike.smartslauncher.debug
 # Exercise Home with the launcher under test. The stock Pixel launcher in the
@@ -103,6 +104,8 @@ adb shell am instrument -w -r -e class fr.neamar.kiss.freeform.FreeformRealGestu
   com.tbzmike.smartslauncher.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$file"
 code=${PIPESTATUS[0]}
 if ! grep -qE 'OK \([0-9]+ tests?\)' "$file"; then
+  adb logcat -d -t 6000 > verification-results/freeform-runtime-logcat.txt
+  adb shell dumpsys input_method > verification-results/freeform-input-method.txt
   adb shell dumpsys window -a windows > verification-results/window-state.txt
   cat verification-results/window-state.txt | sed -n '/Window #[0-9].*Fixture/,/Window #[0-9]/p'
 fi

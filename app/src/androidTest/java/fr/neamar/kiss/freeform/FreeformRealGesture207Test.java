@@ -61,7 +61,8 @@ public final class FreeformRealGesture207Test {
             }
             SystemClock.sleep(120);
         }
-        throw new AssertionError("Missing switcher overlay: " + name);
+        throw new AssertionError("Missing switcher overlay: " + name + " logs=" +
+                shell("logcat -d -t 1500 -s SmartSidebar:V KISS:V AndroidRuntime:E"));
     }
 
     // A PID/task ID can survive Activity.onDestroy/onCreate. Require a fresh
@@ -628,7 +629,7 @@ public final class FreeformRealGesture207Test {
             shell("am start -W --windowingMode 1 -n "+COMPONENT);
             int originalId=task(await("existing fixture app",d->task(d)!=null&&task(d).getBoolean("focused"))).getInt("id");
             // The sidebar must be reachable from a different foreground app, not only Home.
-            shell("am start -W -a android.settings.SETTINGS");
+            shell("am start -W --windowingMode 1 -n com.tbzmike.shortcutfixture.icebox/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
             if(enabled.isEmpty()) shell("settings delete secure enabled_accessibility_services");
             else shell("settings put secure enabled_accessibility_services "+enabled);
             Rect handle=switchBubble("Smart S floating sidebar handle");
@@ -683,7 +684,7 @@ public final class FreeformRealGesture207Test {
             assertFalse("Fixture must really be frozen",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
             prefs.edit().putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_DETECT,false)
                     .putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_AUTO_ENABLE,false).commit();
-            shell("am start -W -a android.settings.SETTINGS");
+            shell("am start -W --windowingMode 1 -n com.tbzmike.shortcutfixture.icebox/com.tbzmike.shortcutfixture.FixtureFreeformActivity");
             Rect frozenHandle=switchBubble("Smart S floating sidebar handle");
             tap(frozenHandle.centerX(),frozenHandle.centerY());
             switchBubble("Smart S floating app sidebar");
@@ -926,9 +927,12 @@ public final class FreeformRealGesture207Test {
                     int y = colorArea.top + colorArea.height() * yf / 100;
                     if (x < 0 || y < 0 || x >= bitmap.getWidth() || y >= bitmap.getHeight()) continue;
                     int pixel = bitmap.getPixel(x, y); total++;
-                    if (Math.abs(Color.red(pixel) - 189) < 25
-                            && Math.abs(Color.green(pixel) - 36) < 25
-                            && Math.abs(Color.blue(pixel) - 214) < 25) pass++;
+                    // The compositor can dim inactive freeform surfaces uniformly. Check
+                    // both the fixture chroma and its luminance across the same nine points.
+                    float brightness = Color.blue(pixel) / 214f;
+                    if (brightness >= 0.82f && brightness <= 1.1f
+                            && Math.abs(Color.red(pixel) - 189 * brightness) < 10
+                            && Math.abs(Color.green(pixel) - 36 * brightness) < 10) pass++;
                 }
                 assertTrue("Actual app content is black/clipped/misaligned: " + pass + "/" + total,
                         total == 9 && pass >= 8);
