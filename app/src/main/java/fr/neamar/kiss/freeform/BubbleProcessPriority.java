@@ -38,6 +38,13 @@ final class BubbleProcessPriority {
     static synchronized void drop(int id) {
         if (wanted.remove(id) != null) schedule();
     }
+    static void clearRetiredConfig(int id,String component){
+        // Reuse the existing event-driven worker; don't block the shared
+        // Surface consumer or add a second process-monitoring thread.
+        final Context app;
+        synchronized(BubbleProcessPriority.class){app=context.get();}
+        if(app!=null)worker.execute(()->LiveBubbleDisplays.clearRetiredConfig(app,id,component));
+    }
     private static synchronized void schedule() {
         if (queued) return;
         queued = true;

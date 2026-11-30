@@ -96,6 +96,13 @@ final class NativeTaskClient {
         } catch (org.json.JSONException failure) { return null; }
     }
 
+    // Used only when an owned virtual display has been retired. The root
+    // bridge revalidates task identity, user and physical display.
+    void clearReturnedConfig(int id,String component){
+        if(!component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+"))return;
+        invoke("clearLiveConfig"," "+id+" "+quote(component)+" 0 0 0 0");
+    }
+
     @Nullable private JSONObject actionResult(String action, Task task, @Nullable Rect bounds) {
         if (task == null || task.user != USER || task.type != 1) return null;
         if (!task.component.matches("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")) return null;

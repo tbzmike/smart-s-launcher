@@ -185,7 +185,13 @@ final class LiveBubbleDisplays {
                     && ++lease.missingReads >= 3) release(e.getKey());
         }
     }
-    static synchronized void release(int id) {
+    static synchronized void clearRetiredConfig(Context app,int id,String component){
+        // A task may have acquired a new lease while the previous display was
+        // retiring. Never reset a newer lease's resource configuration.
+        if(!active.containsKey(id))new NativeTaskClient(app).clearReturnedConfig(id,component);
+    }
+    static synchronized void release(int id) { release(id,false); }
+    private static synchronized void release(int id,boolean familyShutdown) {
         Lease lease = active.remove(id);
         if (lease != null) {
             BubbleProcessPriority.drop(id);
@@ -194,6 +200,8 @@ final class LiveBubbleDisplays {
             new Handler(buffers.getLooper()).postDelayed(() -> {
                 try { lease.release(); }
                 finally {
+                    if(familyShutdown&&lease.configPinned)
+                        BubbleProcessPriority.clearRetiredConfig(id,lease.component);
                     synchronized (LiveBubbleDisplays.class) {
                         retiring--;
                         stopIdleThread();
@@ -204,7 +212,7 @@ final class LiveBubbleDisplays {
         stopIdleThread();
     }
     static synchronized void releaseFamily(String family){
-        for(int id:new ArrayList<>(active.keySet())) if(family.equals(active.get(id).family) || ("windows".equals(family) && "live".equals(active.get(id).family)) || ("fullscreen".equals(family) && "fullscreen-live".equals(active.get(id).family)))release(id);
+        for(int id:new ArrayList<>(active.keySet())) if(family.equals(active.get(id).family) || ("windows".equals(family) && "live".equals(active.get(id).family)) || ("fullscreen".equals(family) && "fullscreen-live".equals(active.get(id).family)))release(id,true);
     }
     private static void stopIdleThread(){if(active.isEmpty() && retiring == 0 && buffers!=null){buffers.quitSafely();buffers=null;}}
     private LiveBubbleDisplays(){}
