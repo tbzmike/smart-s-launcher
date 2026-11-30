@@ -33,6 +33,8 @@ public class RootHandler {
     void resetRootHandler(Context ctx) { isRootActivated = PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean("root-mode", false); }
 
     public boolean isRootAvailable() {
+        // Debug instrumentation uses real emulator shell root; release transport is always null.
+        if(RootCommandTestTransport.get()!=null)return executeRootShell("test \"$(id -u)\" -eq 0");
         // A denied/missing su permission must not be cached forever. Root permission can
         // become available after a prompt, a profile switch, or a freezer state change.
         long now = SystemClock.elapsedRealtime();
@@ -96,6 +98,8 @@ public class RootHandler {
     }
 
     protected String executeRootRead(String command) {
+        java.util.function.Function<String,String> test=RootCommandTestTransport.get();
+        if(test!=null){String output=test.apply(command);return output==null?"":output;}
         Process process = null;
         try {
             process = new ProcessBuilder("su", "-c", command).start();
@@ -130,6 +134,8 @@ public class RootHandler {
     }
 
     protected boolean executeRootShell(String command) {
+        java.util.function.Function<String,String> test=RootCommandTestTransport.get();
+        if(test!=null)return test.apply(command)!=null;
         Process p = null;
         try {
             p = Runtime.getRuntime().exec("su");

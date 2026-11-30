@@ -99,7 +99,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         connected = new java.lang.ref.WeakReference<>(this);
         saved = getSharedPreferences("fullscreen-switcher-tasks", MODE_PRIVATE);
         wm = getSystemService(WindowManager.class);
-        sidebar=new SmartFloatingSidebar(this,wm,worker);
+        sidebar=new SmartFloatingSidebar(this,wm);
         sidebar.sync();
         folder = new BubbleFolder(this,wm,false,new BubbleFolder.Actions() {
             public void open(NativeTaskClient.Task t) { act(t,false); }

@@ -23,6 +23,11 @@ android {
             applicationId 'com.tbzmike.shortcutfixture.icebox'
             manifestPlaceholders = [fixtureLabel: 'Ice Box']
         }
+        sidebar {
+            dimension 'route'
+            applicationId 'com.tbzmike.shortcutfixture.sidebar'
+            manifestPlaceholders = [fixtureLabel: 'Floating Sidebar Fixture']
+        }
         iceboxSdk {
             dimension 'route'
             applicationId 'com.catchingnow.icebox'

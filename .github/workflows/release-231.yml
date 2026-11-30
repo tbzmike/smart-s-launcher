@@ -67,9 +67,10 @@ jobs:
             done
             return 1
           }
-          build_runtime -PshortcutFixtures :shortcut-fixture:assembleTargetDebug :shortcut-fixture:assembleIceboxDebug
+          build_runtime -PshortcutFixtures :shortcut-fixture:assembleTargetDebug :shortcut-fixture:assembleIceboxDebug :shortcut-fixture:assembleSidebarDebug
           cp shortcut-fixture/build/outputs/apk/target/debug/shortcut-fixture-target-debug.apk runtime-input/target.apk
           cp shortcut-fixture/build/outputs/apk/icebox/debug/shortcut-fixture-icebox-debug.apk runtime-input/icebox.apk
+          cp shortcut-fixture/build/outputs/apk/sidebar/debug/shortcut-fixture-sidebar-debug.apk runtime-input/sidebar.apk
           trap 'git restore app/build.gradle' EXIT
           sed -i 's/minifyEnabled true/minifyEnabled false/g; s/shrinkResources = true/shrinkResources = false/g' app/build.gradle
           build_runtime :app:assembleDebug :app:assembleDebugAndroidTest

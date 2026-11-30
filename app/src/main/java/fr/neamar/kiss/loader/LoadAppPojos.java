@@ -169,8 +169,25 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
             AppRecord record=custom.get(app.getComponentName());
             if(record!=null&&record.hasCustomName())app.setName(record.name);
         }
-        apps.removeIf(app->app.isExcluded()||ctx.getPackageName().equals(app.packageName));
-        return apps;
+        // One enabled-launcher query, not two PackageManager Binder calls per installed app.
+        Set<android.content.ComponentName> enabled=new HashSet<>();
+        for(ResolveInfo candidate:pm.queryIntentActivities(launcher,0)){
+            ActivityInfo ai=candidate.activityInfo;
+            if(ai!=null&&ai.exported&&ai.applicationInfo!=null&&!PackageManagerUtils.isAppSuspended(ai.applicationInfo))
+                enabled.add(new android.content.ComponentName(ai.packageName,ai.name));
+        }
+        List<AppPojo> snapshot=new ArrayList<>(apps.size());
+        for(AppPojo app:apps){
+            if(app.isExcluded()||ctx.getPackageName().equals(app.packageName))continue;
+            // Fall back to fresh exact state only for missing/nonstandard launcher entries.
+            boolean disabled=!enabled.contains(app.getComponent())
+                    && !fr.neamar.kiss.utils.AppLaunchUtils.isActivityEnabledNow(ctx,app.getComponent());
+            if(disabled&&!fr.neamar.kiss.utils.AppLaunchUtils.isPackageInstalled(ctx,app.packageName))continue;
+            AppPojo row=new AppPojo(app.id,app.packageName,app.activityName,app.userHandle,
+                    app.isExcluded(),app.isExcludedFromHistory(),app.isExcludedShortcuts(),disabled);
+            row.setName(app.getName());row.setTags(app.getTags());snapshot.add(row);
+        }
+        return snapshot;
     }
 
     private void recoverMissingFrozen(Context ctx,List<AppPojo> apps,Set<String> seenPackages,
@@ -182,10 +199,10 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
             // installed package (including disabled ones), then ask PackageManager for that package's
             // launcher activity explicitly. Per-package queries recover apps that some ROMs omit from
             // the global launcher query while still respecting the real CATEGORY_LAUNCHER contract.
-            if (!waitForScrollIdle()) return;
+            if (persist&&!waitForScrollIdle()) return;
             List<ApplicationInfo> installed = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS);
             for (ApplicationInfo info : installed) {
-                if (isCancelled() || !waitForScrollIdle()) break;
+                if (isCancelled() || (persist&&!waitForScrollIdle())) break;
                 if (info == null || info.packageName == null) continue;
                 String packageKey = packageKey(currentSerial, info.packageName);
                 if (seenPackages.contains(packageKey)) continue;
@@ -279,7 +296,9 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 label = activity.packageName;
             }
         }
-        int componentState=pm.getComponentEnabledSetting(new android.content.ComponentName(activity.packageName,activity.name));
+        int componentState=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+        try{componentState=pm.getComponentEnabledSetting(new android.content.ComponentName(activity.packageName,activity.name));}
+        catch(IllegalArgumentException|SecurityException unavailable){return;}
         boolean disabled = isPackageDisabled(pm, activity.applicationInfo)
                 || (componentState!=PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     && (componentState!=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !activity.enabled));

@@ -6,6 +6,7 @@ if [ -n "${SMART_S_RUNTIME_INPUT:-}" ]; then
   adb install -r -g "$SMART_S_RUNTIME_INPUT/minified-debug.apk"
   adb install -r "$SMART_S_RUNTIME_INPUT/target.apk"
   adb install -r "$SMART_S_RUNTIME_INPUT/icebox.apk"
+  if [ -f "$SMART_S_RUNTIME_INPUT/sidebar.apk" ]; then adb install -r "$SMART_S_RUNTIME_INPUT/sidebar.apk"; fi
 else
   git restore app/build.gradle
   mkdir -p shortcut-fixture/src/main/res/raw
@@ -15,7 +16,7 @@ else
   for attempt in 1 2 3; do
     refresh=()
     if [ "$attempt" -gt 1 ]; then refresh=(--refresh-dependencies); fi
-    if bash ./gradlew "${refresh[@]}" --no-configuration-cache -PshortcutFixtures :app:assembleDebug :shortcut-fixture:assembleTargetDebug :shortcut-fixture:assembleIceboxDebug --stacktrace; then
+    if bash ./gradlew "${refresh[@]}" --no-configuration-cache -PshortcutFixtures :app:assembleDebug :shortcut-fixture:assembleTargetDebug :shortcut-fixture:assembleIceboxDebug :shortcut-fixture:assembleSidebarDebug --stacktrace; then
       gradle_ok=1
       break
     fi
@@ -25,6 +26,7 @@ else
   adb install -r -g app/build/outputs/apk/debug/app-debug.apk
   adb install -r shortcut-fixture/build/outputs/apk/target/debug/shortcut-fixture-target-debug.apk
   adb install -r shortcut-fixture/build/outputs/apk/icebox/debug/shortcut-fixture-icebox-debug.apk
+  adb install -r shortcut-fixture/build/outputs/apk/sidebar/debug/shortcut-fixture-sidebar-debug.apk
 fi
 # Real Android tasks in an isolated CI emulator. No production/device settings are changed.
 ensure_root() {

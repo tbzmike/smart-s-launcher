@@ -32,16 +32,14 @@ import fr.neamar.kiss.pojo.Pojo;
 import fr.neamar.kiss.result.AppResult;
 import fr.neamar.kiss.result.Result;
 import java.util.*;
-import java.util.concurrent.Executor;
-
+ 
  /** Main-thread overlay owned by the existing accessibility service. Only an open panel
-  * holds rows; the existing task worker provides the indexed snapshot on demand. */
+  * holds rows; the existing provider pool provides the indexed snapshot on demand. */
 @RequiresApi(35)
 final class SmartFloatingSidebar {
     private final Context context;
     private final WindowManager wm;
-    private final Executor worker;
-    private final SharedPreferences prefs;
+     private final SharedPreferences prefs;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener listener;
     private TextView handle;
@@ -54,8 +52,8 @@ final class SmartFloatingSidebar {
     private int generation;
     private boolean destroyed;
     private long lastLaunch;
-    SmartFloatingSidebar(Context c,WindowManager wm,Executor worker){
-        context=c;this.wm=wm;this.worker=worker;
+    SmartFloatingSidebar(Context c,WindowManager wm){
+        context=c;this.wm=wm;
         prefs=PreferenceManager.getDefaultSharedPreferences(c);
         listener=(p,key)->{if(key!=null&&(key.startsWith("smart-sidebar-")||key.equals("root-mode")))
             main.post(this::relayout);};
@@ -183,18 +181,12 @@ final class SmartFloatingSidebar {
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
         try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();}
         catch(RuntimeException failure){adapter=null;return;}
-        worker.execute(()->{
+        // Reuse Android's existing provider loader pool, rather than blocking the native
+        // task/gesture worker with PackageManager and catalog queries.
+        android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(()->{
             try {
             DataHandler data=KissApplication.getApplication(context).getDataHandler();
-            List<AppPojo> source=data.getSidebarApplications();
-            List<AppPojo> apps=new ArrayList<>();
-            if(source!=null)for(AppPojo app:source)if(app.userHandle.isCurrentUser()&&!app.packageName.equals(context.getPackageName())){
-                boolean disabled=!fr.neamar.kiss.utils.AppLaunchUtils.isActivityEnabledNow(context,app.getComponent());
-                AppPojo row=new AppPojo(app.id,app.packageName,app.activityName,app.userHandle,
-                        app.isExcluded(),app.isExcludedFromHistory(),app.isExcludedShortcuts(),disabled);
-                row.setName(app.getName());
-                apps.add(row);
-            }
+            List<AppPojo> apps=data.getSidebarApplications();
             apps.sort(Comparator.comparing(AppPojo::getName,String.CASE_INSENSITIVE_ORDER));
             Set<String> fav=new HashSet<>(),rec=new LinkedHashSet<>();
             for(Pojo p0:data.getFavoritesIncludingDisabled())fav.add(p0.getHistoryId());

@@ -494,12 +494,66 @@ public final class FreeformRealGesture207Test {
         }
     }
 
+    private static Object fieldValue(Object object,String field) throws Exception {
+        java.lang.reflect.Field f=(object instanceof Class?(Class<?>)object:object.getClass()).getDeclaredField(field);
+        f.setAccessible(true);return f.get(object instanceof Class?null:object);
+    }
+    private static <T extends android.view.View> T child(android.view.View view,Class<T> type){
+        if(type.isInstance(view))return type.cast(view);
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){
+                T found=child(group.getChildAt(i),type);if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+    private void selectSidebarRow(String pkg,String query,boolean frozen) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+18000;
+        final java.util.concurrent.atomic.AtomicReference<Rect> target=new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<String> diagnostic=new java.util.concurrent.atomic.AtomicReference<>("");
+        do{
+            instrumentation.runOnMainSync(()->{
+                try{
+                    java.lang.ref.WeakReference<?> ref=(java.lang.ref.WeakReference<?>)fieldValue(FullscreenBubbleService.class,"connected");
+                    Object service=ref.get();if(service==null)return;
+                    Object sidebar=fieldValue(service,"sidebar");if(sidebar==null)return;
+                    android.view.View panel=(android.view.View)fieldValue(sidebar,"panel");if(panel==null)return;
+                    android.widget.EditText search=child(panel,android.widget.EditText.class);
+                    android.widget.ListView list=child(panel,android.widget.ListView.class);
+                    if(search==null||list==null)return;
+                    if(!query.contentEquals(search.getText()))search.setText(query);
+                    diagnostic.set("query="+search.getText()+" count="+list.getCount());
+                    for(int i=0;i<list.getCount();i++){
+                        Object item=list.getItemAtPosition(i);
+                        if(!(item instanceof fr.neamar.kiss.pojo.AppPojo))continue;
+                        fr.neamar.kiss.pojo.AppPojo appRow=(fr.neamar.kiss.pojo.AppPojo)item;
+                        if(!pkg.equals(appRow.packageName))continue;
+                        if(frozen&&!appRow.isDisabled()){diagnostic.set("Frozen row rendered enabled");return;}
+                        int relative=i-list.getFirstVisiblePosition();
+                        if(relative<0||relative>=list.getChildCount()){list.setSelection(i);return;}
+                        android.view.View row=list.getChildAt(relative);
+                        Rect rect=new Rect();
+                        if(row!=null&&row.getGlobalVisibleRect(rect)&&!rect.isEmpty())target.set(rect);
+                        return;
+                    }
+                }catch(Exception failure){diagnostic.set(failure.toString());}
+            });
+            if(target.get()!=null)break;
+            SystemClock.sleep(150);
+        }while(SystemClock.elapsedRealtime()<deadline);
+        assertNotNull("Real sidebar search row: "+pkg+" "+diagnostic.get(),target.get());
+        Rect r=target.get();tap(r.centerX(),r.centerY());
+    }
+
     @Test public void sidebarOpensExistingAppFromAnotherAppWithoutDuplicatingTask() throws Exception {
         assertEquals("0",shell("su 0 id -u").trim());
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean rootBefore=prefs.getBoolean("root-mode",false), sidebarBefore=prefs.getBoolean("smart-sidebar-enabled",false);
         boolean liveBefore=FreeformMinimizeStyle.live(app);
         boolean memoryBefore=SmartLaunchMemory.enabled(app),freezeBefore=prefs.getBoolean("freeze-history",false);
+        boolean detectBefore=fr.neamar.kiss.utils.FrozenAppPreferences.detect(app);
+        boolean autoBefore=prefs.getBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_AUTO_ENABLE,true);
         String oldSide=prefs.getString("smart-sidebar-side","right"),oldGesture=prefs.getString("smart-sidebar-gesture","both");
         boolean oldSearch=prefs.getBoolean("smart-sidebar-search",true),oldClose=prefs.getBoolean("smart-sidebar-autoclose",true);
         String previous=shell("settings get secure enabled_accessibility_services").trim();
@@ -514,6 +568,17 @@ public final class FreeformRealGesture207Test {
                 .putString("smart-sidebar-side","right").putString("smart-sidebar-gesture","both")
                 .putBoolean("smart-sidebar-search",true).putBoolean("smart-sidebar-autoclose",true).commit());
         installRootTransport();FreeformMinimizeStyle.set(app,false);
+        // The emulator grants root to adb shell, not arbitrary app UIDs. Execute the exact
+        // production-generated command through actual shell root, with real exit status.
+        fr.neamar.kiss.RootCommandTestTransport.install(command->{
+            try{
+                String script=command+"\ncode=$?; printf '\\nSMART_ROOT_EXIT=%s\\n' \"$code\"";
+                String result=shell("su 0 sh -c '"+script.replace("'","'\\''")+"'");
+                int marker=result.lastIndexOf("SMART_ROOT_EXIT=");
+                if(marker<0||!result.substring(marker).trim().equals("SMART_ROOT_EXIT=0"))return null;
+                return result.substring(0,marker);
+            }catch(IOException failure){return null;}
+        });
         try{
             shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
             shell("am force-stop "+PKG);
@@ -527,30 +592,7 @@ public final class FreeformRealGesture207Test {
             Rect handle=switchBubble("Smart S floating sidebar handle");
             tap(handle.centerX(),handle.centerY());
             switchBubble("Smart S floating app sidebar");
-            long deadline=SystemClock.elapsedRealtime()+15000;
-            boolean selected=false;
-            do{
-                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
-                    android.view.accessibility.AccessibilityNodeInfo node=window.getRoot();
-                    if(node==null)continue;
-                    for(android.view.accessibility.AccessibilityNodeInfo match:node.findAccessibilityNodeInfosByText("Search installed apps")){
-                        if(match.isEditable()){
-                            match.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS);
-                            android.os.Bundle value=new android.os.Bundle();
-                            value.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Shortcut Fixture");
-                            match.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,value);
-                        }
-                    }
-                    for(android.view.accessibility.AccessibilityNodeInfo match:node.findAccessibilityNodeInfosByText("Shortcut Fixture")){
-                        if(!"Shortcut Fixture".contentEquals(match.getText()==null?"":match.getText())||match.isEditable())continue;
-                        Rect row=new Rect();match.getBoundsInScreen(row);
-                        if(!row.isEmpty()){tap(row.centerX(),row.centerY());selected=true;break;}
-                    }
-                    if(selected)break;
-                }
-                if(!selected)SystemClock.sleep(250);
-            }while(!selected&&SystemClock.elapsedRealtime()<deadline);
-            assertTrue("Indexed fixture app must be selectable from sidebar",selected);
+            selectSidebarRow(PKG,"Shortcut Fixture",false);
             JSONObject opened=task(await("same task restored as floating from sidebar",d->task(d)!=null&&task(d).getInt("id")==originalId
                     &&task(d).getInt("mode")==5&&task(d).getBoolean("visible")));
             assertEquals(originalId,opened.getInt("id"));
@@ -573,7 +615,47 @@ public final class FreeformRealGesture207Test {
             assertTrue("Sidebar launch recorded in history",recorded);
             assertTrue("Sidebar launch remembers floating mode",SmartLaunchMemory.pinned(app,historyId));
             SmartLaunchMemory.clear(app,historyId);
+
+            // Real frozen package: intentionally disable its app, search from the sidebar,
+            // tap the actual result, and verify PM state plus the actual native floating task.
+            final String frozenPackage="com.tbzmike.shortcutfixture.sidebar";
+            final String frozenComponent=frozenPackage+"/com.tbzmike.shortcutfixture.FixtureFreeformActivity";
+            shell("am force-stop "+frozenPackage);
+            shell("pm disable-user --user 0 "+frozenPackage);
+            assertFalse("Fixture must really be frozen",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
+            prefs.edit().putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_DETECT,false)
+                    .putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_AUTO_ENABLE,false).commit();
+            shell("am start -W -a android.settings.SETTINGS");
+            Rect frozenHandle=switchBubble("Smart S floating sidebar handle");
+            tap(frozenHandle.centerX(),frozenHandle.centerY());
+            switchBubble("Smart S floating app sidebar");
+            selectSidebarRow(frozenPackage,"Floating Sidebar Fixture",true);
+            JSONObject frozenTask=await("frozen app enabled and floating",d->{
+                JSONArray rows=d.getJSONArray("tasks");
+                int matches=0;
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.getJSONObject(i);
+                    if(frozenPackage.equals(row.getString("pkg"))&&row.getInt("type")==1
+                            &&row.getInt("mode")==5&&row.getBoolean("visible"))matches++;
+                }
+                return matches==1&&fr.neamar.kiss.utils.AppLaunchUtils.isActivityEnabledNow(app,
+                        ComponentName.unflattenFromString(frozenComponent));
+            });
+            assertNotNull(frozenTask);
+            assertTrue("Only selected frozen package enabled",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
+            String frozenId="app://"+frozenComponent;
+            long pinEnd=SystemClock.elapsedRealtime()+6000;
+            while(!SmartLaunchMemory.pinned(app,frozenId)&&SystemClock.elapsedRealtime()<pinEnd)SystemClock.sleep(100);
+            assertTrue("Frozen sidebar launch retains pin",SmartLaunchMemory.pinned(app,frozenId));
+            assertTrue("Frozen sidebar launch persisted in History",fr.neamar.kiss.db.DBHelper.getHistory(app,100,
+                    fr.neamar.kiss.db.HistoryMode.RECENCY).stream().anyMatch(row->frozenId.equals(row.record)));
+            SmartLaunchMemory.clear(app,frozenId);
         }finally{
+            shell("pm enable --user 0 com.tbzmike.shortcutfixture.sidebar");
+            shell("am force-stop com.tbzmike.shortcutfixture.sidebar");
+            fr.neamar.kiss.RootCommandTestTransport.install(null);
+            prefs.edit().putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_DETECT,detectBefore)
+                    .putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_AUTO_ENABLE,autoBefore).commit();
             prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore)
                     .putBoolean(SmartLaunchMemory.ENABLED,memoryBefore).putBoolean("freeze-history",freezeBefore)
                     .putString("smart-sidebar-side",oldSide)
