@@ -86,6 +86,8 @@ public final class FreeformOverlayService extends Service {
     static void temporaryVisibilityChanged(){
         FreeformOverlayService service=active.get();
         if(service!=null&&!service.destroyed){
+            if(TemporaryFloatingVisibility.hidden())
+                for(LiveMiniWindow mini:service.miniatures.values())mini.input.cancel();
             service.visibilityPending=true;
             service.requestRefresh();
         }
@@ -448,8 +450,8 @@ public final class FreeformOverlayService extends Service {
     private WindowManager.LayoutParams params(int width, int height, int x, int y) {
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, height,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.LEFT;
         lp.x = x; lp.y = y;
         lp.setFitInsetsTypes(0);
@@ -708,7 +710,9 @@ public final class FreeformOverlayService extends Service {
             View.OnTouchListener miniatureGesture=BubbleMenu.miniature(texture,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     ()->operate(task,"restore",null),miniTouch);
             texture.setOnTouchListener((v,e)->{
-                if(dead||busy||stopping)return true;
+                if(dead||stopping||TemporaryFloatingVisibility.hidden()){input.cancel();return true;}
+                // An unrelated task operation must not swallow a gesture already in flight.
+                if(busy&&e.getActionMasked()==MotionEvent.ACTION_DOWN)return true;
                 if(miniature)return miniatureGesture.onTouch(v,e);
                 input.offer(e,texture.getWidth(),texture.getHeight());return true;
             });

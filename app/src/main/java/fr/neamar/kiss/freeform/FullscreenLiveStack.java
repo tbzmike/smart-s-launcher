@@ -148,7 +148,7 @@ final class FullscreenLiveStack {
         int initialWidth=Math.max(1,Math.min(dp(120),usable.width()/3));
         int initialHeight=Math.max(1,Math.min(initialWidth*16/9,usable.height()/3))+dp(24);
         lp=new WindowManager.LayoutParams(initialWidth,initialHeight,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         lp.gravity=Gravity.TOP|Gravity.LEFT;lp.setFitInsetsTypes(0);lp.setTitle("Smart S fullscreen live stack");

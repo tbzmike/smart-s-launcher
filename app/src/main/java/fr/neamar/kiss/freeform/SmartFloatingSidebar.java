@@ -110,7 +110,7 @@ final class SmartFloatingSidebar {
     }
     private WindowManager.LayoutParams params(int width,int height,boolean focus,String title){
         int flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-        if(!focus)flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if(!focus)flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
         else flags|=WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(width,height,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,flags,PixelFormat.TRANSLUCENT);

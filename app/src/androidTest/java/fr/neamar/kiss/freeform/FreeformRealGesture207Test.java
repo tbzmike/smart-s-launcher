@@ -512,7 +512,9 @@ public final class FreeformRealGesture207Test {
         try{
             shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
             shell("am force-stop "+PKG);
-            shell("am start -W --windowingMode 1 -n "+PKG+"/com.tbzmike.shortcutfixture.FixtureMainActivity");
+            // The MAIN shortcut fixture deliberately finishes in onCreate. Use the persistent
+            // activity and let exact-package task selection reuse it from the app list.
+            shell("am start -W --windowingMode 1 -n "+COMPONENT);
             int originalId=task(await("existing fixture app",d->task(d)!=null&&task(d).getBoolean("focused"))).getInt("id");
             // The sidebar must be reachable from a different foreground app, not only Home.
             shell("am start -W -a android.settings.SETTINGS");
@@ -547,6 +549,25 @@ public final class FreeformRealGesture207Test {
             JSONObject opened=task(await("same task restored as floating from sidebar",d->task(d)!=null&&task(d).getInt("id")==originalId
                     &&task(d).getInt("mode")==5&&task(d).getBoolean("visible")));
             assertEquals(originalId,opened.getInt("id"));
+            // The sidebar has no QueryInterface, but must still use the ordinary history write
+            // and save the exact indexed launch identity.
+            fr.neamar.kiss.pojo.AppPojo indexed=null;
+            for(fr.neamar.kiss.pojo.AppPojo candidate:fr.neamar.kiss.KissApplication.getApplication(app)
+                    .getDataHandler().getApplicationsWithoutExcluded())if(PKG.equals(candidate.packageName)){indexed=candidate;break;}
+            assertNotNull("Indexed sidebar identity",indexed);
+            String historyId=indexed.getHistoryId();
+            long until=SystemClock.elapsedRealtime()+5000;
+            boolean recorded=false;
+            do{
+                recorded=false;
+                for(fr.neamar.kiss.db.ValuedHistoryRecord entry:fr.neamar.kiss.db.DBHelper.getHistory(app,100,
+                        fr.neamar.kiss.db.HistoryMode.RECENCY))if(historyId.equals(entry.record)){recorded=true;break;}
+                if(recorded&&SmartLaunchMemory.pinned(app,historyId))break;
+                SystemClock.sleep(100);
+            }while(SystemClock.elapsedRealtime()<until);
+            assertTrue("Sidebar launch recorded in history",recorded);
+            assertTrue("Sidebar launch remembers floating mode",SmartLaunchMemory.pinned(app,historyId));
+            SmartLaunchMemory.clear(app,historyId);
         }finally{
             prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore).putString("smart-sidebar-side",oldSide)
                     .putString("smart-sidebar-gesture",oldGesture).putBoolean("smart-sidebar-search",oldSearch)
@@ -936,6 +957,19 @@ public final class FreeformRealGesture207Test {
             Rect texture=liveTexture(expanded,false,size);
             tap(texture.centerX(),texture.centerY());
             await("touch routed to original virtual display",d->shell("logcat -d -s SmartMiniFixture:I").contains("tap "+id+" "+display));
+            // Two real consecutive touches must share one root input stream.
+            tap(texture.centerX(),texture.centerY());
+            long repeatEnd=SystemClock.elapsedRealtime()+2500;
+            String tapMarker="tap "+id+" "+display;
+            String openMarker="open task="+id;
+            String touchLogs="";
+            do{
+                touchLogs=shell("logcat -d -s SmartMiniFixture:I SmartLiveInput:I");
+                if(touchLogs.split(java.util.regex.Pattern.quote(tapMarker),-1).length>=3)break;
+                SystemClock.sleep(60);
+            }while(SystemClock.elapsedRealtime()<repeatEnd);
+            assertTrue("Consecutive touches reached the same live task",touchLogs.split(java.util.regex.Pattern.quote(tapMarker),-1).length>=3);
+            assertEquals("No app_process restart for immediate repeat touch",2,touchLogs.split(java.util.regex.Pattern.quote(openMarker),-1).length);
             tap(expanded.right-dp(87),expanded.top+dp(20));
             Rect mini=liveOverlay(true);
             livePixels("live-miniature.png",liveTexture(mini,true,size));

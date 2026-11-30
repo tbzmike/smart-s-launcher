@@ -45,7 +45,7 @@ public final class NativeTaskBridge {
         System.exit(0);
     }
 
-    // A bounded, per-touch stream scoped to one exact launcher-owned virtual display.
+    // A short-lived reusable stream scoped to one exact launcher-owned virtual display.
     // Preserve the complete pointer data, including multi-touch, without polling or restarting the app.
     private static void runLiveInput(String[] args) {
         android.view.MotionEvent last=null;
@@ -67,15 +67,7 @@ public final class NativeTaskBridge {
             Class<?> atm=Class.forName("android.app.IActivityTaskManager");
             Object binder=sm.getMethod("getService",String.class).invoke(null,"activity_task");
             Object service=Class.forName("android.app.IActivityTaskManager$Stub").getMethod("asInterface",IBinder.class).invoke(null,binder);
-            for (Object item:tasks(atm,service)) {
-                JSONObject row=describe(item);
-                if (row==null || row.getInt("id")!=id || row.getInt("user")!=user || row.getInt("display")!=display
-                        || !args[3].equals(row.getString("component")) || row.getInt("type")!=1) continue;
-                android.content.pm.ActivityInfo info=(android.content.pm.ActivityInfo)item.getClass().getField("topActivityInfo").get(item);
-                if(info!=null && info.applicationInfo!=null)uid=info.applicationInfo.uid;
-                break;
-            }
-            if(uid<0)throw new SecurityException("Task identity changed");
+            // Revalidate identity at the start of every gesture, including warm reuse.
             Object ib=sm.getMethod("getService",String.class).invoke(null,"input");
             input=Class.forName("android.hardware.input.IInputManager$Stub").getMethod("asInterface",IBinder.class).invoke(null,ib);
             inject=Class.forName("android.hardware.input.IInputManager").getMethod("injectInputEventToTarget",android.view.InputEvent.class,int.class,int.class);
@@ -91,13 +83,25 @@ public final class NativeTaskBridge {
                         parcel.unmarshall(bytes,0,bytes.length);parcel.setDataPosition(0);
                         event=android.view.MotionEvent.CREATOR.createFromParcel(parcel);
                         int action=event.getActionMasked();
-                        if((last==null && action!=android.view.MotionEvent.ACTION_DOWN) || event.getPointerCount()>10)break;
-                        if(!liveDisplay(display,id))break;
+                        if(event.getPointerCount()>10)break;
+                        if(action==android.view.MotionEvent.ACTION_DOWN){
+                            if(last!=null || !liveDisplay(display,id))break;
+                            Object selected=exactTask(atm,service,id,args[3],user);
+                            if(selected==null || selected.getClass().getField("displayId").getInt(selected)!=display)break;
+                            android.content.pm.ActivityInfo info=(android.content.pm.ActivityInfo)
+                                    selected.getClass().getField("topActivityInfo").get(selected);
+                            if(info==null || info.applicationInfo==null)break;
+                            uid=info.applicationInfo.uid;
+                        }else if(last==null || uid<0)break;
+                        // The selected UID and display are enforced by InputManager on every event.
+                        // Recheck ownership per gesture instead of a display Binder round-trip per MOVE.
                         setDisplay.invoke(event,display);
                         event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
                         if(!(Boolean)inject.invoke(input,event,0,uid))break;
                         if(last!=null){last.recycle();last=null;}
-                        if(action==android.view.MotionEvent.ACTION_UP || action==android.view.MotionEvent.ACTION_CANCEL)break;
+                        if(action==android.view.MotionEvent.ACTION_UP || action==android.view.MotionEvent.ACTION_CANCEL){
+                            uid=-1;continue;
+                        }
                         last=android.view.MotionEvent.obtainNoHistory(event);
                     }finally{if(event!=null)event.recycle();parcel.recycle();}
                 }

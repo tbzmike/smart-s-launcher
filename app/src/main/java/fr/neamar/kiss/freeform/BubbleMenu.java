@@ -115,7 +115,7 @@ final class BubbleMenu {
         GradientDrawable bg=new GradientDrawable(); bg.setColor(0xff253240); bg.setCornerRadius(12*d);
         button.setBackground(bg);
         WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.setFitInsetsTypes(0);

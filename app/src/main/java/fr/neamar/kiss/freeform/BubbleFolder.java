@@ -70,7 +70,7 @@ public final class BubbleFolder {
     private static int clamp(int v, int min, int max) { return Math.max(min, Math.min(max, v)); }
     private WindowManager.LayoutParams params(int w, int h, String name) {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(w,h,type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.TOP | Gravity.LEFT;
         p.setFitInsetsTypes(0);

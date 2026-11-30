@@ -308,12 +308,12 @@ public class AppResult extends ResultWithTags<AppPojo> {
         return true;
     }
 
-    /** Sidebar uses the very same app and frozen-app launch route, without changing the user's pin. */
+    /** Sidebar uses the same history and launch-memory path as an explicit floating launch. */
     public void launchFromSidebar(Context context){
         if(Build.VERSION.SDK_INT<35 || !android.provider.Settings.canDrawOverlays(context)){
             Toast.makeText(context,R.string.freeform_permission_retry,Toast.LENGTH_LONG).show();return;
         }
-        launchFreeformInternal(context,null,true,false,null);
+        launchFreeformInternal(context,null,true,true,null);
     }
 
     void launchFreeform(Context context, @Nullable View view) {
@@ -348,6 +348,9 @@ public class AppResult extends ResultWithTags<AppPojo> {
         }
         synchronized(FREEFORM_PENDING){if(!FREEFORM_PENDING.add(pojo.getHistoryId()))return;}
         freeformPending = true;
+        // Close only the launcher's own search keyboard, never an external application's IME.
+        if(context instanceof fr.neamar.kiss.MainActivity)
+            ((fr.neamar.kiss.MainActivity)context).hideKeyboard();
         if (frozen) {
             AppLaunchUtils.ensurePackageEnabledAsync(context, pojo.packageName, getClassName(),
                     true, enabled -> {
