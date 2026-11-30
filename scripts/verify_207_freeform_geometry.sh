@@ -6,7 +6,7 @@ if [ -n "${SMART_S_RUNTIME_INPUT:-}" ]; then
   adb install -r -g "$SMART_S_RUNTIME_INPUT/minified-debug.apk"
   adb install -r "$SMART_S_RUNTIME_INPUT/target.apk"
   adb install -r "$SMART_S_RUNTIME_INPUT/icebox.apk"
-  if [ -f "$SMART_S_RUNTIME_INPUT/sidebar.apk" ]; then adb install -r "$SMART_S_RUNTIME_INPUT/sidebar.apk"; fi
+  adb install -r "$SMART_S_RUNTIME_INPUT/sidebar.apk"
 else
   git restore app/build.gradle
   mkdir -p shortcut-fixture/src/main/res/raw

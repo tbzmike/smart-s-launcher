@@ -533,8 +533,13 @@ public final class FreeformRealGesture207Test {
                         int relative=i-list.getFirstVisiblePosition();
                         if(relative<0||relative>=list.getChildCount()){list.setSelection(i);return;}
                         android.view.View row=list.getChildAt(relative);
-                        Rect rect=new Rect();
-                        if(row!=null&&row.getGlobalVisibleRect(rect)&&!rect.isEmpty())target.set(rect);
+                        if(row!=null&&row.isShown()&&row.getWidth()>0&&row.getHeight()>0){
+                            int[] xy=new int[2],listXY=new int[2];
+                            row.getLocationOnScreen(xy);list.getLocationOnScreen(listXY);
+                            Rect rect=new Rect(xy[0],xy[1],xy[0]+row.getWidth(),xy[1]+row.getHeight());
+                            if(rect.intersect(listXY[0],listXY[1],listXY[0]+list.getWidth(),listXY[1]+list.getHeight()))
+                                target.set(rect);
+                        }
                         return;
                     }
                 }catch(Exception failure){diagnostic.set(failure.toString());}
@@ -645,10 +650,15 @@ public final class FreeformRealGesture207Test {
             assertTrue("Only selected frozen package enabled",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
             String frozenId="app://"+frozenComponent;
             long pinEnd=SystemClock.elapsedRealtime()+6000;
-            while(!SmartLaunchMemory.pinned(app,frozenId)&&SystemClock.elapsedRealtime()<pinEnd)SystemClock.sleep(100);
+            boolean frozenRecorded=false;
+            do{
+                frozenRecorded=fr.neamar.kiss.db.DBHelper.getHistory(app,100,
+                        fr.neamar.kiss.db.HistoryMode.RECENCY).stream().anyMatch(row->frozenId.equals(row.record));
+                if(frozenRecorded&&SmartLaunchMemory.pinned(app,frozenId))break;
+                SystemClock.sleep(100);
+            }while(SystemClock.elapsedRealtime()<pinEnd);
             assertTrue("Frozen sidebar launch retains pin",SmartLaunchMemory.pinned(app,frozenId));
-            assertTrue("Frozen sidebar launch persisted in History",fr.neamar.kiss.db.DBHelper.getHistory(app,100,
-                    fr.neamar.kiss.db.HistoryMode.RECENCY).stream().anyMatch(row->frozenId.equals(row.record)));
+            assertTrue("Frozen sidebar launch persisted in History",frozenRecorded);
             SmartLaunchMemory.clear(app,frozenId);
         }finally{
             shell("pm enable --user 0 com.tbzmike.shortcutfixture.sidebar");

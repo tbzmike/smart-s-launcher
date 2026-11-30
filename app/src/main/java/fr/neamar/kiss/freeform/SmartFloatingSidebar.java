@@ -158,7 +158,7 @@ final class SmartFloatingSidebar {
                 android.graphics.drawable.Drawable icon=icons.get(app.id);
                 if(icon==null){
                     try{icon=context.getPackageManager().getActivityIcon(app.getComponent());}
-                    catch(android.content.pm.PackageManager.NameNotFoundException ignored){icon=context.getPackageManager().getDefaultActivityIcon();}
+                    catch(android.content.pm.PackageManager.NameNotFoundException|RuntimeException ignored){icon=context.getPackageManager().getDefaultActivityIcon();}
                     if(icon!=null){icon.setBounds(0,0,dp(26),dp(26));icons.put(app.id,icon);}
                 }
                 row.setCompoundDrawablesRelative(icon,null,null,null);

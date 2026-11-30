@@ -158,12 +158,15 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
         Map<String,AppCatalogRecord> remembered=helper.rememberedForProfile(ctx,serial,new LinkedHashMap<>());
         int existing=apps.size();
         Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for(ResolveInfo candidate:pm.queryIntentActivities(launcher,PackageManager.MATCH_DISABLED_COMPONENTS))
+        // MATCH_UNINSTALLED also exposes some hidden packages; reject records whose
+        // installed bit is clear, so this cannot offer to reinstall an uninstalled app.
+        for(ResolveInfo candidate:pm.queryIntentActivities(launcher,PackageManager.MATCH_DISABLED_COMPONENTS
+                |PackageManager.MATCH_UNINSTALLED_PACKAGES))
             helper.addResolvedLauncherCandidate(ctx,apps,seenPackages,candidate,serial,user,
                     excluded,historyExcluded,shortcutsExcluded,pm,remembered,false);
         helper.recoverMissingFrozen(ctx,apps,seenPackages,serial,user,excluded,historyExcluded,
                 shortcutsExcluded,pm,remembered,false);
-        Map<String,AppRecord> custom=DBHelper.getCustomAppData(ctx);
+        Map<String,AppRecord> custom=existing==apps.size()?java.util.Collections.emptyMap():DBHelper.getCustomAppData(ctx);
         for(int i=existing;i<apps.size();i++){
             AppPojo app=apps.get(i);
             AppRecord record=custom.get(app.getComponentName());
@@ -182,12 +185,21 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
             // Fall back to fresh exact state only for missing/nonstandard launcher entries.
             boolean disabled=!enabled.contains(app.getComponent())
                     && !fr.neamar.kiss.utils.AppLaunchUtils.isActivityEnabledNow(ctx,app.getComponent());
-            if(disabled&&!fr.neamar.kiss.utils.AppLaunchUtils.isPackageInstalled(ctx,app.packageName))continue;
+            if(disabled&&installedInfo(pm,app.packageName)==null)continue;
             AppPojo row=new AppPojo(app.id,app.packageName,app.activityName,app.userHandle,
                     app.isExcluded(),app.isExcludedFromHistory(),app.isExcludedShortcuts(),disabled);
             row.setName(app.getName());row.setTags(app.getTags());snapshot.add(row);
         }
         return snapshot;
+    }
+
+    @androidx.annotation.Nullable
+    private static ApplicationInfo installedInfo(PackageManager pm,String pkg){
+        try{
+            ApplicationInfo info=pm.getApplicationInfo(pkg,PackageManager.MATCH_DISABLED_COMPONENTS
+                    |PackageManager.MATCH_UNINSTALLED_PACKAGES);
+            return (info.flags&ApplicationInfo.FLAG_INSTALLED)!=0?info:null;
+        }catch(PackageManager.NameNotFoundException|RuntimeException unavailable){return null;}
     }
 
     private void recoverMissingFrozen(Context ctx,List<AppPojo> apps,Set<String> seenPackages,
@@ -239,11 +251,10 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                 String packageKey = packageKey(currentSerial, remembered.packageName);
                 if (seenPackages.contains(packageKey)) continue;
 
-                final ApplicationInfo info;
-                try {
-                    info = pm.getApplicationInfo(remembered.packageName, PackageManager.MATCH_DISABLED_COMPONENTS);
-                } catch (PackageManager.NameNotFoundException e) {
-                    if (persist) SmartStateStore.forgetPackage(ctx, remembered.packageName);
+                final ApplicationInfo info=installedInfo(pm,remembered.packageName);
+                if(info==null){
+                    // The sidebar is read-only. Do not delete a remembered identity from its catalog.
+                    if(persist)SmartStateStore.forgetPackage(ctx,remembered.packageName);
                     continue;
                 }
 
@@ -278,7 +289,8 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
                                               PackageManager pm,
                                               Map<String, AppCatalogRecord> rememberedForProfile,boolean persist) {
         ActivityInfo activity = resolveInfo == null ? null : resolveInfo.activityInfo;
-        if (activity == null || activity.applicationInfo == null || !activity.exported) return;
+        if (activity == null || activity.applicationInfo == null || !activity.exported
+                || (activity.applicationInfo.flags&ApplicationInfo.FLAG_INSTALLED)==0) return;
         String packageKey = packageKey(serial, activity.packageName);
         if (seenPackages.contains(packageKey)) return;
 
@@ -298,7 +310,7 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
         }
         int componentState=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
         try{componentState=pm.getComponentEnabledSetting(new android.content.ComponentName(activity.packageName,activity.name));}
-        catch(IllegalArgumentException|SecurityException unavailable){return;}
+        catch(IllegalArgumentException|SecurityException unavailable){/* State can change during enumeration; tap revalidates. */}
         boolean disabled = isPackageDisabled(pm, activity.applicationInfo)
                 || (componentState!=PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     && (componentState!=PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !activity.enabled));
