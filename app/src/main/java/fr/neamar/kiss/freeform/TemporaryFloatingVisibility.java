@@ -14,27 +14,46 @@ import java.util.Map;
 @RequiresApi(35)
 public final class TemporaryFloatingVisibility {
     private static volatile boolean hidden;
+    private static boolean miniaturesHidden;
+    private static final java.util.Set<String> hiddenKeys=new java.util.HashSet<>();
     private static final Map<View,Window> windows=new IdentityHashMap<>();
     private static final class Window {
         final WindowManager wm;
         WindowManager.LayoutParams desired, applied;
+        boolean miniature;String key;
         Window(WindowManager wm,WindowManager.LayoutParams p){this.wm=wm;desired=p;}
     }
     private TemporaryFloatingVisibility(){}
     static boolean hidden(){return hidden;}
-    public static void restoreOnHome(){if(hidden)setHidden(false);}
+    public static void restoreOnHome(){
+        boolean selective=miniaturesHidden||!hiddenKeys.isEmpty();
+        miniaturesHidden=false;hiddenKeys.clear();
+        if(hidden)setHidden(false);else if(selective)refreshVisibility();
+    }
+    static void hideMiniatures(){if(!miniaturesHidden){miniaturesHidden=true;refreshVisibility();}}
+    static void hideOne(String key){if(key!=null&&hiddenKeys.add(key))refreshVisibility();}
+    static String taskKey(NativeTaskClient.Task task){return task.id+"|"+task.component;}
+    static void mark(View view,boolean miniature,String key){
+        Window w=windows.get(view);if(w==null)return;
+        if(w.miniature==miniature&&java.util.Objects.equals(w.key,key))return;
+        boolean before=invisible(w);w.miniature=miniature;w.key=key;
+        if(before!=invisible(w))try{apply(view,w);}catch(RuntimeException ignored){}
+    }
+    private static boolean invisible(Window w){return hidden||(w.miniature&&(miniaturesHidden||hiddenKeys.contains(w.key)));}
     static void hide(){setHidden(true);}
     private static void setHidden(boolean value){
         if(hidden==value)return;
-        hidden=value;
-        for(Map.Entry<View,Window> e:new ArrayList<>(windows.entrySet())){
-            try{apply(e.getKey(),e.getValue());}catch(RuntimeException ignored){}
-        }
+        hidden=value;refreshVisibility();
         FreeformOverlayService.temporaryVisibilityChanged();
         FullscreenBubbleService.sidebarVisibilityChanged();
     }
+    private static void refreshVisibility(){
+        for(Map.Entry<View,Window> e:new ArrayList<>(windows.entrySet())){
+            try{apply(e.getKey(),e.getValue());}catch(RuntimeException ignored){}
+        }
+    }
     private static WindowManager.LayoutParams effective(Window w){
-        if(!hidden)return w.desired;
+        if(!invisible(w))return w.desired;
         WindowManager.LayoutParams p=new WindowManager.LayoutParams();
         p.copyFrom(w.desired);
         p.alpha=0f;p.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;

@@ -15,19 +15,23 @@ final class BubbleMenu {
         return panel != null && menus.containsKey(panel.getRootView());
     }
     private BubbleMenu() {}
-    static void install(View anchor, int type, Runnable open, View.OnTouchListener drag) {
-        final Runnable[] dismiss = {null};
-        anchor.setOnLongClickListener(view -> {
-            if (dismiss[0] != null) dismiss[0].run();
-            show(view, type, open, dismiss);
-            return true;
-        });
-        anchor.setOnTouchListener(recognizer(anchor,drag,dismiss));
+    static final class Actions {
+        final Runnable open,fullscreen,hide,close;
+        Actions(Runnable open,Runnable fullscreen,Runnable hide,Runnable close){
+            this.open=open;this.fullscreen=fullscreen;this.hide=hide;this.close=close;
+        }
     }
-    private static View.OnTouchListener recognizer(View anchor,View.OnTouchListener drag,Runnable[] dismiss){
+    static void install(View anchor,int type,Actions actions,View.OnTouchListener drag,boolean swipe){
+        anchor.setOnTouchListener(miniature(anchor,type,actions,drag,swipe));
+    }
+    static void install(View anchor, int type, Runnable open, View.OnTouchListener drag) {
+        install(anchor,type,new Actions(open,null,null,null),drag,false);
+    }
+    private static View.OnTouchListener recognizer(View anchor,View.OnTouchListener drag,Runnable[] dismiss,boolean swipe){
         return new View.OnTouchListener() {
             boolean tracking, moved, held;
             float startX, startY;
+            long started;
             final int slop = ViewConfiguration.get(anchor.getContext()).getScaledTouchSlop();
             void cancelDrag() {
                 long now = android.os.SystemClock.uptimeMillis();
@@ -55,6 +59,7 @@ final class BubbleMenu {
                     if (dismiss[0] != null) dismiss[0].run();
                     tracking = true;
                     moved = held = false;
+                    started=event.getEventTime();
                     startX = event.getRawX();
                     startY = event.getRawY();
                     drag.onTouch(view, event);
@@ -80,6 +85,10 @@ final class BubbleMenu {
                     view.removeCallbacks(hold);view.removeCallbacks(hideHold);
                     tracking = false;
                     view.setPressed(false);
+                    float dx=event.getRawX()-startX,dy=event.getRawY()-startY;
+                    if(!held&&swipe&&quickUp(dx,dy,event.getEventTime()-started,view.getResources().getDisplayMetrics().density)){
+                        cancelDrag();TemporaryFloatingVisibility.hideMiniatures();return true;
+                    }
                     if (!held && !moved) {
                         cancelDrag();
                         view.performClick();
@@ -90,28 +99,37 @@ final class BubbleMenu {
         };
     }
 
+    static boolean quickUp(float dx,float dy,long duration,float density){
+        return duration>0&&duration<=350&&-dy>=80*density&&-dy>=2*Math.abs(dx)
+                &&-dy/duration>=0.55f*density;
+    }
     static View.OnTouchListener miniature(View anchor,int type,Runnable open,View.OnTouchListener drag){
+        return miniature(anchor,type,new Actions(open,null,null,null),drag,true);
+    }
+    static View.OnTouchListener miniature(View anchor,int type,Actions actions,View.OnTouchListener drag,boolean swipe){
         final Runnable[] dismiss={null};
         anchor.setOnLongClickListener(view->{
             if(dismiss[0]!=null)dismiss[0].run();
-            show(view,type,open,dismiss);return true;
+            show(view,type,actions,dismiss);return true;
         });
-        return recognizer(anchor,drag,dismiss);
+        return recognizer(anchor,drag,dismiss,swipe);
     }
 
-    private static void show(View anchor,int type,Runnable action,Runnable[] activeDismiss) {
+    private static void show(View anchor,int type,Actions actions,Runnable[] activeDismiss) {
         WindowManager wm=anchor.getContext().getSystemService(WindowManager.class);
         if(wm==null || !anchor.isAttachedToWindow()) return;
         float d=anchor.getResources().getDisplayMetrics().density;
         Rect area=wm.getCurrentWindowMetrics().getBounds();
-        int w=Math.min(area.width(),Math.round(210*d)), h=Math.round(50*d);
+        String[] labels={"Open in floating window","Open in fullscreen","Hide temporarily","Close window"};
+        Runnable[] callbacks={actions.open,actions.fullscreen,actions.hide,actions.close};
+        int count=0;for(Runnable callback:callbacks)if(callback!=null)count++;
+        int w=Math.min(area.width(),Math.round(220*d)), h=Math.min(area.height(),Math.round(48*d)*count);
         int[] at=new int[2]; anchor.getLocationOnScreen(at);
         View owner = anchor.getRootView();
         int[] rootAt = new int[2];
         owner.getLocationOnScreen(rootAt);
-        TextView button=new TextView(anchor.getContext());
-        button.setText("Open in floating window"); button.setTextSize(15);
-        button.setGravity(Gravity.CENTER); button.setTextColor(0xffffffff);
+        android.widget.LinearLayout button=new android.widget.LinearLayout(anchor.getContext());
+        button.setOrientation(android.widget.LinearLayout.VERTICAL);
         GradientDrawable bg=new GradientDrawable(); bg.setColor(0xff253240); bg.setCornerRadius(12*d);
         button.setBackground(bg);
         WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,type,
@@ -139,7 +157,13 @@ final class BubbleMenu {
         };
         Runnable dismiss=()->{if (menus.get(owner) == button) menus.remove(owner); activeDismiss[0] = null;anchor.removeOnAttachStateChangeListener(lifetime);
             if (button.getParent() != null) wm.removeViewImmediate(button);};
-        button.setOnClickListener(v->{dismiss.run();action.run();});
+        for(int i=0;i<callbacks.length;i++){
+            Runnable callback=callbacks[i];if(callback==null)continue;
+            TextView item=new TextView(anchor.getContext());item.setText(labels[i]);item.setTextSize(15);
+            item.setTextColor(0xffffffff);item.setGravity(Gravity.CENTER);
+            button.addView(item,new android.widget.LinearLayout.LayoutParams(-1,0,1));
+            item.setOnClickListener(v->{dismiss.run();callback.run();});
+        }
         button.setOnTouchListener((v,e)->{
             if(e.getActionMasked()==MotionEvent.ACTION_OUTSIDE){dismiss.run();return true;}
             return false;

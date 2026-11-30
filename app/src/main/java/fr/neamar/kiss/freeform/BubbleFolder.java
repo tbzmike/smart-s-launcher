@@ -28,6 +28,7 @@ public final class BubbleFolder {
     interface Actions {
         void open(NativeTaskClient.Task task);
         void floating(NativeTaskClient.Task task);
+        default void fullscreen(NativeTaskClient.Task task){open(task);}
         void close(List<NativeTaskClient.Task> tasks);
     }
 
@@ -111,6 +112,7 @@ public final class BubbleFolder {
             handle.setOnClickListener(v -> { if(panel==null) expand(); else collapse(); });
             drag(handle,null);
             TemporaryFloatingVisibility.add(wm,handle,anchor);
+            TemporaryFloatingVisibility.mark(handle,true,"folder:"+key);
         } else if (different) {
             anchor.x=clamp(anchor.x,area.left,area.right-size);
             anchor.y=clamp(anchor.y,area.top,area.bottom-size);
@@ -160,6 +162,7 @@ public final class BubbleFolder {
             drag(item,task); grid.addView(item,(width-dp(8))/cols,dp(82));
         }
         TemporaryFloatingVisibility.add(wm,panel,p);
+        TemporaryFloatingVisibility.mark(panel,true,"folder:"+key);
         panel.setPivotX(right ? width : 0); panel.setPivotY(clamp(anchor.y-p.y+anchor.height/2,0,height));
         panel.setScaleX(.82f); panel.setScaleY(.82f); panel.setAlpha(0f);
         panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(context.getResources().getInteger(android.R.integer.config_shortAnimTime)).start();
@@ -228,7 +231,9 @@ public final class BubbleFolder {
                 return true;
             }
         }));
-        else BubbleMenu.install(v,type,()->{collapse();actions.floating(task);},touch);
+        else BubbleMenu.install(v,type,new BubbleMenu.Actions(()->{collapse();actions.floating(task);},
+                ()->{collapse();actions.fullscreen(task);},()->{collapse();TemporaryFloatingVisibility.hideMiniatures();},
+                ()->{collapse();actions.close(java.util.Collections.singletonList(task));}),touch,true);
     }
     private void showTarget(){
         if(target!=null)return;

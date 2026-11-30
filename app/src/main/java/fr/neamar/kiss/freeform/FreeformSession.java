@@ -148,7 +148,26 @@ final class FreeformSession {
         return FreeformGeometry.fit(source, area, minimum);
     }
 
-    private static Rect defaultPopup(Rect area) { return FreeformGeometry.center(area); }
+    private static android.content.SharedPreferences layouts(Context c){
+        return androidx.preference.PreferenceManager.getDefaultSharedPreferences(c);
+    }
+    private static String layoutKey(String component){return "floating-layout:"+component;}
+    static Rect defaultPopup(Context c,String component,Rect area){
+        String raw=layouts(c).getString(layoutKey(component),null);
+        if(raw!=null){Rect saved=Rect.unflattenFromString(raw);if(saved!=null&&!saved.isEmpty())return fit(saved,area,1);}
+        return FreeformGeometry.center(area);
+    }
+    static void rememberPopup(Context c,Entry e){
+        if(!e.popup.isEmpty())layouts(c).edit().putString(layoutKey(e.component),e.popup.flattenToString()).apply();
+    }
+    private static void restoreBubble(Context c,Entry e){
+        String key=layoutKey(e.component);
+        e.bubbleX=layouts(c).getInt(key+":x",-1);e.bubbleY=layouts(c).getInt(key+":y",-1);
+    }
+    private static void rememberBubble(Context c,Entry e){
+        String key=layoutKey(e.component);
+        layouts(c).edit().putInt(key+":x",e.bubbleX).putInt(key+":y",e.bubbleY).apply();
+    }
 
     private static Rect popupArea(Context context, Rect area) {
         return FreeformGeometry.contentArea(area, Math.round(40 * context.getResources().getDisplayMetrics().density));
@@ -182,7 +201,10 @@ final class FreeformSession {
                 if (candidate != null && candidate.mode == 5 && candidate.visible
                         && !candidate.bounds.isEmpty()) {
                     if (!register) return OpenResult.VERIFIED;
-                    Rect wanted = defaultPopup(popupArea(context, area));
+                    Rect wanted = defaultPopup(context,candidate.component,popupArea(context, area));
+                    Entry initial=new Entry(candidate.id,candidate.component,candidate.bounds);
+                    restoreBubble(context,initial);entries.put(candidate.id,initial);
+                    if(!save(context,entries))return OpenResult.REQUESTED_UNVERIFIED;
                     if (FreeformMinimizeStyle.live(context))
                         return startLive(context, client, candidate, entries, wanted);
                     NativeTaskClient.Task placed = null;
@@ -193,7 +215,7 @@ final class FreeformSession {
                     }
                     if (placed == null) return OpenResult.REQUESTED_UNVERIFIED;
                     candidate = placed;
-                    entries.put(candidate.id, new Entry(candidate.id, candidate.component, candidate.bounds));
+                    initial.popup.set(candidate.bounds);
                     boolean saved = save(context, entries);
                     return saved && FreeformGeometry.near(candidate.frame, wanted, tolerance(context))
                             ? OpenResult.VERIFIED : OpenResult.REQUESTED_UNVERIFIED;
@@ -206,7 +228,11 @@ final class FreeformSession {
         Entry entry = entries.get(id);
         if (entry != null && !FreeformTaskPolicy.same(entry.id, entry.component, task.id, task.component)) entry = null;
         Rect safe = popupArea(context, area);
-        Rect popup = entry != null ? fit(entry.popup, safe, 1) : defaultPopup(safe);
+        Rect popup = entry != null ? fit(entry.popup, safe, 1) : defaultPopup(context,task.component,safe);
+        if(register&&entry==null&&task.mode==5&&task.visible&&!task.bounds.isEmpty()){
+            Entry initial=new Entry(id,task.component,task.bounds);restoreBubble(context,initial);
+            entries.put(id,initial);if(!save(context,entries))return OpenResult.REQUESTED_UNVERIFIED;
+        }
         if (register && entry != null && entry.liveWindow && LiveBubbleDisplays.previewSize(task) != null) {
             entry.minimized = false;
             return save(context, entries) ? OpenResult.VERIFIED : OpenResult.REQUESTED_UNVERIFIED;
@@ -248,7 +274,7 @@ final class FreeformSession {
         boolean exactBounds = !restoring || (popup.equals(observed.bounds)
                 && (!register || FreeformGeometry.near(observed.frame, popup, tolerance(context))));
         Entry updated = new Entry(id, observed.component, observed.bounds);
-        if (entry != null) { updated.bubbleX = entry.bubbleX; updated.bubbleY = entry.bubbleY; }
+        if (entry != null) { updated.bubbleX = entry.bubbleX; updated.bubbleY = entry.bubbleY; } else restoreBubble(context,updated);
         if (!register && entry == null) return exactBounds ? OpenResult.VERIFIED : OpenResult.REQUESTED_UNVERIFIED;
         entries.put(id, updated);
         return save(context, entries) && exactBounds ? OpenResult.VERIFIED : OpenResult.REQUESTED_UNVERIFIED;
@@ -263,6 +289,7 @@ final class FreeformSession {
                                         Map<Integer, Entry> entries, Rect popup, boolean minimized) {
         Entry prior = entries.get(task.id);
         Entry entry = new Entry(task.id, task.component, popup);
+        if(prior!=null){entry.bubbleX=prior.bubbleX;entry.bubbleY=prior.bubbleY;}else restoreBubble(context,entry);
         entry.liveWindow = true;
         entry.minimized = minimized;
         entries.put(task.id, entry);
@@ -324,7 +351,7 @@ final class FreeformSession {
                 task.component, 5, wanted, tolerance(context), false);
         if (observed == null) return false;
         entry.popup.set(observed.bounds);
-        return save(context, entries);
+        if(!save(context,entries))return false;rememberPopup(context,entry);return true;
     }
 
     /** Allocate a stable, initially non-overlapping location, saved before the task is hidden. */
@@ -435,9 +462,9 @@ final class FreeformSession {
         NativeTaskClient client=new NativeTaskClient(c);
         NativeTaskClient.Task t=find(client.list(false),original.id);
         if(t==null || !original.component.equals(t.component) || (t.display==0 && t.mode!=1))return false;
-        Rect popup=defaultPopup(popupArea(c,area));
+        Rect popup=defaultPopup(c,t.component,popupArea(c,area));
         if (FreeformMinimizeStyle.live(c)) return startLive(c,client,t,entries,popup)==OpenResult.VERIFIED;
-        entries.put(t.id,new Entry(t.id,t.component,popup));
+        Entry initial=new Entry(t.id,t.component,popup);restoreBubble(c,initial);entries.put(t.id,initial);
         if(!save(c,entries))return false;
         if(client.action("restorePinned",t,popup) && awaitGeometry(client,t.id,t.component,5,popup,tolerance(c),false)!=null)return true;
         client.action("maximize",t,null);
@@ -489,8 +516,7 @@ final class FreeformSession {
             if ("minimize".equals(action)) {
                 if (entry.minimized) return false;
                 entry.minimized = true;
-                // New hang-up starts at the upper-right, as in Evolution X.
-                entry.bubbleX = -1; entry.bubbleY = -1;
+                // Retain the last user-positioned miniature.
                 return save(context, entries);
             }
             if ("restore".equals(action)) {
@@ -500,7 +526,7 @@ final class FreeformSession {
             }
             if ("resize".equals(action) && requested != null && !entry.minimized) {
                 entry.popup.set(fit(requested, popupArea(context, area), 1));
-                return save(context, entries);
+                if(!save(context,entries))return false;rememberPopup(context,entry);return true;
             }
             if ("back".equals(action)) return !entry.minimized && client.action("liveBack", task, null);
             if ("maximize".equals(action)) {
@@ -565,6 +591,10 @@ final class FreeformSession {
             return save(context, entries);
         }
         if ("maximize".equals(action)) {
+            if(entry.minimized&&task.display>0){
+                if(!client.action("maximize",task,null)||await(client,id,component,1,true)==null)return false;
+                entry.minimized=false;entry.temporarilyHidden=false;return save(context,entries);
+            }
             if (entry.minimized || task.mode != 5) return false;
             entry.popup.set(task.bounds);
             if (!save(context, entries)) return false;
@@ -637,7 +667,7 @@ final class FreeformSession {
             NativeTaskClient.Task after = awaitGeometry(client, id, component, 5, wanted, tolerance(context), false);
             if (after == null) return false;
             entry.popup.set(after.bounds);
-            return save(context, entries);
+            if(!save(context,entries))return false;rememberPopup(context,entry);return true;
         }
         return "focus".equals(action) && !entry.minimized && client.action("focus", task, null);
     }
@@ -648,7 +678,7 @@ final class FreeformSession {
         Entry entry = entries.get(id);
         if (entry == null || !entry.minimized || !entry.component.equals(component)) return false;
         entry.bubbleX = x; entry.bubbleY = y;
-        return save(context, entries);
+        if(!save(context,entries))return false;rememberBubble(context,entry);return true;
     }
 
     /** Restore hidden tasks before intentionally stopping controls; do not close any other app. */

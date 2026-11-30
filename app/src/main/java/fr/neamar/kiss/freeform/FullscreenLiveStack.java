@@ -121,6 +121,12 @@ final class FullscreenLiveStack {
     private boolean motionEnabled(){
         return FullscreenPresentation.motionDuration(context)>0&&ValueAnimator.areAnimatorsEnabled();
     }
+    private BubbleMenu.Actions menuActions(){
+        return new BubbleMenu.Actions(()->{Card c=cards.get(selected);if(c!=null&&!motionBusy())actions.floating(c.task);},
+                ()->{Card c=cards.get(selected);if(c!=null&&!motionBusy())restoreAnimated(c);},
+                ()->TemporaryFloatingVisibility.hideOne("fullscreen-live-stack"),
+                ()->{Card c=cards.get(selected);if(c!=null&&!motionBusy())closeAnimated(c);});
+    }
     private void create(){
         viewport=new FrameLayout(context);
         viewport.setClipChildren(false);viewport.setClipToPadding(false);
@@ -129,17 +135,13 @@ final class FullscreenLiveStack {
         viewport.addView(root,new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.LEFT));
         root.setContentDescription("Fullscreen live miniature card stack");
         root.setOnClickListener(v->{Card card=cards.get(selected);if(card!=null)restoreAnimated(card);});
-        BubbleMenu.install(root,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,()->{
-            Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);
-        },gesture(false));
+        BubbleMenu.install(root,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,menuActions(),gesture(false),true);
         handle=new TextView(context);handle.setTextColor(Color.WHITE);handle.setTextSize(11);
         handle.setGravity(Gravity.CENTER);handle.setBackground(shape(0xff20342f));
         handle.setPadding(dp(4),0,dp(4),0);
         handle.setCompoundDrawablePadding(dp(3));
         handle.setContentDescription("Drag fullscreen card stack");
-        BubbleMenu.install(handle,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,()->{
-            Card card=cards.get(selected);if(card!=null&&!motionBusy())actions.floating(card.task);
-        },gesture(true));
+        BubbleMenu.install(handle,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,menuActions(),gesture(true),false);
         root.addView(handle,new FrameLayout.LayoutParams(1,1));
         close=new TextView(context);close.setText("×");close.setTextColor(Color.WHITE);close.setGravity(Gravity.CENTER);
         close.setTextSize(17);close.setBackground(shape(0xff7a3035));close.setContentDescription("Close selected fullscreen app");
@@ -154,7 +156,7 @@ final class FullscreenLiveStack {
         lp.gravity=Gravity.TOP|Gravity.LEFT;lp.setFitInsetsTypes(0);lp.setTitle("Smart S fullscreen live stack");
         lp.x=clamp(saved.getInt("live-stack-x",usable.right-initialWidth-dp(4)),usable.left,usable.right-initialWidth);
         lp.y=clamp(saved.getInt("live-stack-y",usable.top+dp(4)),usable.top,usable.bottom-initialHeight);
-        try{TemporaryFloatingVisibility.add(wm,viewport,lp);}catch(RuntimeException failure){root=null;viewport=null;throw failure;}
+        try{TemporaryFloatingVisibility.add(wm,viewport,lp);TemporaryFloatingVisibility.mark(viewport,true,"fullscreen-live-stack");}catch(RuntimeException failure){root=null;viewport=null;throw failure;}
     }
     private void layout(boolean changed){
         int oldWidth=width,oldHeight=height,oldPeek=peek,oldHeader=header;
@@ -397,7 +399,7 @@ final class FullscreenLiveStack {
                             finishTouch();
                         }
                         return true;
-                    case MotionEvent.ACTION_CANCEL:finishTouch();return true;
+                    case MotionEvent.ACTION_CANCEL:if(kind==1){lp.x=left;lp.y=top;update();}finishTouch();return true;
                     default:return true;
                 }
             }

@@ -100,6 +100,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         saved = getSharedPreferences("fullscreen-switcher-tasks", MODE_PRIVATE);
         wm = getSystemService(WindowManager.class);
         sidebar=new SmartFloatingSidebar(this,wm);
+        sidebar.settingsVisible(launcherSettingsVisible);
         sidebar.sync();
         folder = new BubbleFolder(this,wm,false,new BubbleFolder.Actions() {
             public void open(NativeTaskClient.Task t) { act(t,false); }
@@ -351,7 +352,9 @@ public final class FullscreenBubbleService extends AccessibilityService {
         lp.x = clamp(saved.getInt(key+"x",lp.x),a.left,a.right-size);
         lp.y = clamp(saved.getInt(key+"y",lp.y),a.top,a.bottom-size);
         tile.setOnClickListener(v -> act(task,false));
-        BubbleMenu.install(tile,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,()->floatingWindow(task),new View.OnTouchListener() {
+        BubbleMenu.install(tile,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                new BubbleMenu.Actions(()->floatingWindow(task),()->act(task,false),
+                ()->TemporaryFloatingVisibility.hideOne(TemporaryFloatingVisibility.taskKey(task)),()->act(task,true)),new View.OnTouchListener() {
             float x,y; int left,top; boolean dragging;
             @Override public boolean onTouch(View v, MotionEvent event) {
                 float dx=event.getRawX()-x, dy=event.getRawY()-y;
@@ -385,8 +388,8 @@ public final class FullscreenBubbleService extends AccessibilityService {
                     default: return false;
                 }
             }
-        });
-        TemporaryFloatingVisibility.add(wm,tile,lp); views.put(task.id,tile);
+        },true);
+        TemporaryFloatingVisibility.add(wm,tile,lp);TemporaryFloatingVisibility.mark(tile,true,TemporaryFloatingVisibility.taskKey(task));views.put(task.id,tile);
     }
 
     private void showTarget() {
@@ -460,6 +463,12 @@ public final class FullscreenBubbleService extends AccessibilityService {
     }
     private void remove(View v) { if (v != null && v.getParent() != null) try{wm.removeViewImmediate(v);}catch(RuntimeException ignored){} }
     private void hideTarget() { remove(target); target=null; }
+    private static boolean launcherSettingsVisible;
+    public static void sidebarSettingsVisible(boolean visible){
+        launcherSettingsVisible=visible;
+        FullscreenBubbleService service=connected.get();
+        if(service!=null&&service.sidebar!=null)service.sidebar.settingsVisible(visible);
+    }
     static void sidebarVisibilityChanged(){
         FullscreenBubbleService service=connected.get();
         if(service!=null && service.sidebar!=null)service.sidebar.sync();

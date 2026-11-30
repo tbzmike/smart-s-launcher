@@ -49,8 +49,11 @@ final class SmartFloatingSidebar {
     private Set<String> favorites=Collections.emptySet(),recent=Collections.emptySet(),running=Collections.emptySet();
     private final Map<String,android.graphics.drawable.Drawable> icons=new HashMap<>();
     private String section="All",query="";
+    private ListView sidebarList;
+    private final Map<String,TextView> tabsByName=new LinkedHashMap<>();
     private int generation;
-    private boolean destroyed;
+    private boolean destroyed,settingsVisible,removingHandle;
+    private final Runnable recoverHandle=this::sync;
     private long lastLaunch;
     SmartFloatingSidebar(Context c,WindowManager wm){
         context=c;this.wm=wm;
@@ -62,15 +65,16 @@ final class SmartFloatingSidebar {
     private int dp(int n){return Math.round(n*context.getResources().getDisplayMetrics().density);}
     private boolean left(){return "left".equals(prefs.getString("smart-sidebar-side","right"));}
     private boolean allowed(){
-        return !destroyed&&prefs.getBoolean("smart-sidebar-enabled",false)
+        return !destroyed&&!settingsVisible&&prefs.getBoolean("smart-sidebar-enabled",false)
                 &&context.getSystemService(PowerManager.class).isInteractive()
                 &&!context.getSystemService(KeyguardManager.class).isKeyguardLocked()
                 &&KissApplication.getApplication(context).getRootHandler().isRootActivated()
                 &&Settings.canDrawOverlays(context)&&!TemporaryFloatingVisibility.hidden();
     }
     void sync(){
-        if(!allowed()){close();remove(handle);handle=null;return;}
-        if(handle!=null)return;
+        if(!allowed()){close();dropHandle();return;}
+        if(handle!=null&&handle.isAttachedToWindow())return;
+        if(handle!=null)dropHandle();
         TextView h=new TextView(context);
         h.setText(left()?"›":"‹");h.setTextSize(17);h.setGravity(Gravity.CENTER);h.setTextColor(Color.WHITE);
         h.setContentDescription("Open Smart S floating app sidebar");
@@ -96,9 +100,18 @@ final class SmartFloatingSidebar {
         }));
         WindowManager.LayoutParams p=params(dp(22),dp(Math.max(20,Math.min(120,prefs.getInt("smart-sidebar-length",45)))),false,"Smart S floating sidebar handle");
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
+        h.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){
+                if(handle==v){handle=null;if(!removingHandle&&!destroyed&&!main.hasCallbacks(recoverHandle))main.postDelayed(recoverHandle,150);}
+            }
+        });
         try{TemporaryFloatingVisibility.add(wm,h,p);handle=h;}catch(RuntimeException unavailable){android.util.Log.w("SmartSidebar","Handle unavailable",unavailable);}
     }
-    void relayout(){close();remove(handle);handle=null;sync();}
+    private void dropHandle(){main.removeCallbacks(recoverHandle);removingHandle=true;
+        View old=handle;handle=null;remove(old);removingHandle=false;}
+    void settingsVisible(boolean visible){if(settingsVisible==visible)return;settingsVisible=visible;sync();}
+    void relayout(){close();dropHandle();sync();}
     void updateTasks(List<NativeTaskClient.Task> tasks){
         if(!prefs.getBoolean("smart-sidebar-enabled",false))return;
         Set<String> next=new HashSet<>();
@@ -122,7 +135,9 @@ final class SmartFloatingSidebar {
     private void open(){
         if(!allowed()||panel!=null)return;
         final int request=++generation;
-        section="All";query="";lastLaunch=0;
+        section=prefs.getString("sidebar-last-category","All");
+        if(!Arrays.asList("All","Fav","Recent","Running","Frozen").contains(section))section="All";
+        query="";lastLaunch=0;
         LinearLayout root=new LinearLayout(context){
             @Override public boolean dispatchKeyEvent(KeyEvent event){
                 if(event.getKeyCode()==KeyEvent.KEYCODE_BACK&&event.getAction()==KeyEvent.ACTION_UP){close();return true;}
@@ -145,11 +160,13 @@ final class SmartFloatingSidebar {
         LinearLayout tabs=new LinearLayout(context);tabs.setOrientation(LinearLayout.HORIZONTAL);
         for(String name:new String[]{"All","Fav","Recent","Running","Frozen"}){
             TextView tab=new TextView(context);tab.setText(name);tab.setTextColor(Color.WHITE);tab.setTextSize(11);tab.setGravity(Gravity.CENTER);
-            tab.setOnClickListener(v->{section=name;filter();});
+            tabsByName.put(name,tab);
+            tab.setOnClickListener(v->{if(section.equals(name))return;rememberScroll();section=name;
+                prefs.edit().putString("sidebar-last-category",section).apply();filter();restoreScroll();paintTabs();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(42),1));
-        }root.addView(tabs);
+        }root.addView(tabs);paintTabs();
         TextView empty=new TextView(context);empty.setText("Loading installed apps…");empty.setTextColor(Color.WHITE);empty.setPadding(dp(8),dp(8),dp(8),dp(8));root.addView(empty);
-        ListView list=new ListView(context);list.setDividerHeight(0);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        ListView list=new ListView(context);sidebarList=list;list.setDividerHeight(0);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         adapter=new ArrayAdapter<AppPojo>(context,android.R.layout.simple_list_item_1,new ArrayList<>()){
             @Override public View getView(int position,View convert,ViewGroup parent){
                 TextView row=(TextView)super.getView(position,convert,parent);
@@ -193,7 +210,7 @@ final class SmartFloatingSidebar {
             for(ValuedHistoryRecord record:DBHelper.getHistory(context,80,HistoryMode.RECENCY))rec.add(record.record);
             main.post(()->{
                 if(panel!=root||generation!=request)return;
-                all=apps;favorites=fav;recent=rec;empty.setText("No matching installed apps");filter();
+                all=apps;favorites=fav;recent=rec;empty.setText("No matching installed apps");filter();restoreScroll();
             });
             }catch(RuntimeException unavailable){
                 android.util.Log.w("SmartSidebar","Indexed application list unavailable",unavailable);
@@ -220,6 +237,20 @@ final class SmartFloatingSidebar {
         adapter.setNotifyOnChange(false);adapter.clear();adapter.addAll(selected);adapter.notifyDataSetChanged();
     }
     private void remove(View view){if(view!=null&&view.getParent()!=null)try{wm.removeViewImmediate(view);}catch(RuntimeException ignored){}}
-    private void close(){generation++;remove(panel);panel=null;adapter=null;all=Collections.emptyList();favorites=Collections.emptySet();recent=Collections.emptySet();icons.clear();}
-    void destroy(){destroyed=true;prefs.unregisterOnSharedPreferenceChangeListener(listener);close();remove(handle);handle=null;}
+    private void paintTabs(){for(Map.Entry<String,TextView> entry:tabsByName.entrySet())
+        entry.getValue().setBackgroundColor(section.equals(entry.getKey())?0xff2563eb:Color.TRANSPARENT);}
+    private void rememberScroll(){
+        if(sidebarList==null||adapter==null||adapter.isEmpty()||!query.isEmpty())return;
+        int first=sidebarList.getFirstVisiblePosition();
+        View row=sidebarList.getChildAt(0);
+        prefs.edit().putInt("sidebar-scroll:"+section,first)
+            .putInt("sidebar-offset:"+section,row==null?0:row.getTop()).apply();
+    }
+    private void restoreScroll(){
+        if(sidebarList==null||adapter==null||adapter.isEmpty()||!query.isEmpty())return;
+        sidebarList.setSelectionFromTop(Math.min(adapter.getCount()-1,prefs.getInt("sidebar-scroll:"+section,0)),
+                prefs.getInt("sidebar-offset:"+section,0));
+    }
+    private void close(){rememberScroll();generation++;remove(panel);panel=null;sidebarList=null;tabsByName.clear();adapter=null;all=Collections.emptyList();favorites=Collections.emptySet();recent=Collections.emptySet();icons.clear();}
+    void destroy(){destroyed=true;prefs.unregisterOnSharedPreferenceChangeListener(listener);close();dropHandle();}
 }

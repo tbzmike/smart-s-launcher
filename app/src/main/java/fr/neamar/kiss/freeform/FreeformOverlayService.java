@@ -255,6 +255,7 @@ public final class FreeformOverlayService extends Service {
             folder = new BubbleFolder(windowContext, wm, true, new BubbleFolder.Actions() {
                 public void open(NativeTaskClient.Task t) { operate(t,"restore",null); }
                 public void floating(NativeTaskClient.Task t) { operate(t,"restore",null); }
+                public void fullscreen(NativeTaskClient.Task t) { operate(t,"maximize",null); }
                 public void close(java.util.List<NativeTaskClient.Task> selected) {
                     if (busy || stopping || destroyed) return;
                     Rect area = displayAreaFor(wm);
@@ -361,7 +362,7 @@ public final class FreeformOverlayService extends Service {
         worker.execute(() -> {
             FreeformSession.Snapshot snapshot;
             try {
-                if(visibilityChange||hide)FreeformSession.temporaryVisibility(this,area,hide);
+                if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
             }
             catch (RuntimeException failure) { snapshot = null; }
@@ -400,7 +401,7 @@ public final class FreeformOverlayService extends Service {
                     FreeformSession.Entry entry = state.entries.get(task.id);
                     if (entry != null && !entry.minimized && task.visible) { visible = true; break; }
                 }
-                later(visible ? 1200 : 6000);
+                later(visible ? 1800 : 8000);
             });
         });
     }
@@ -562,7 +563,7 @@ public final class FreeformOverlayService extends Service {
                     || task.display != 0 || !task.visible || (task.mode != 5 && task.mode != 1)) continue;
             // Never put a caption at a guessed task/configuration rectangle. Use the actual
             // visible application frame, including compositor position, in display coordinates.
-            Rect frame = new Rect(task.frame);
+            Rect frame = new Rect(task.frame.isEmpty()&&task.mode==5?task.bounds:task.frame);
             if (frame.isEmpty() || !frame.intersect(area)) continue;
             if (task.mode == 1) {
                 if (FreeformGeometry.fullscreen(task.frame, area, dp(8))) ok &= addFullscreenRestore(task, area);
@@ -577,12 +578,9 @@ public final class FreeformOverlayService extends Service {
             decor.order = i;
             // Keep the controls as a pair; never leave an orphan title or resize handle.
             // The focused task is in front even when a ROM reports stale task ordering.
-            boolean covered = !task.focused && (coveredByHigherTask(state.tasks, i, title)
-                    || coveredByHigherTask(state.tasks, i, handle));
-            if (!covered) {
-                ok &= addTitle(task, title, area, decor);
-                ok &= addResize(task, handle, area, decor);
-            }
+            // Keep each visible managed window controllable; build back-to-front.
+            ok &= addTitle(task, title, area, decor);
+            ok &= addResize(task, handle, area, decor);
         }
         ok &= updateBorders();
         java.util.List<NativeTaskClient.Task> minimized = new java.util.ArrayList<>();
@@ -728,7 +726,7 @@ public final class FreeformOverlayService extends Service {
             grip.setOnTouchListener(localGesture(true,false));
             texture.setOnClickListener(v->{if(miniature)operate(task,"restore",null);});
             View.OnTouchListener miniatureGesture=BubbleMenu.miniature(texture,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    ()->operate(task,"restore",null),miniTouch);
+                    menuActions(task),miniTouch,true);
             texture.setOnTouchListener((v,e)->{
                 if(dead||stopping||TemporaryFloatingVisibility.hidden()){input.cancel();return true;}
                 // An unrelated task operation must not swallow a gesture already in flight.
@@ -750,6 +748,7 @@ public final class FreeformOverlayService extends Service {
             boolean small=entry.minimized;
             if(initialized && miniature!=small)input.cancel();
             miniature=small;
+            TemporaryFloatingVisibility.mark(view,small,TemporaryFloatingVisibility.taskKey(task));
             bar.setVisibility(small?View.GONE:View.VISIBLE);
             grip.setVisibility(small?View.GONE:View.VISIBLE);
             Rect target;
@@ -1024,7 +1023,7 @@ public final class FreeformOverlayService extends Service {
         lp.setTitle("Smart S freeform bubble " + task.id);
         drag(bubble, bubble, lp, task, area, 2);
         boolean added = add(bubble, lp);
-        if (added) alignAfterLayout(bubble, lp, new Rect(x, y, x + size, y + size));
+        if (added) {TemporaryFloatingVisibility.mark(bubble,true,TemporaryFloatingVisibility.taskKey(task));alignAfterLayout(bubble, lp, new Rect(x, y, x + size, y + size));}
         return added;
     }
 
@@ -1152,10 +1151,15 @@ public final class FreeformOverlayService extends Service {
             }
         };
         if(kind==2)BubbleMenu.install(target,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                ()->operate(task,"restore",null),touch);
+                menuActions(task),touch,true);
         else target.setOnTouchListener(kind==0?TemporaryFloatingVisibility.hideHold(touch):touch);
     }
 
+    private BubbleMenu.Actions menuActions(NativeTaskClient.Task task){
+        return new BubbleMenu.Actions(()->operate(task,"restore",null),()->operate(task,"maximize",null),
+                ()->TemporaryFloatingVisibility.hideOne(TemporaryFloatingVisibility.taskKey(task)),
+                ()->operate(task,"close",null));
+    }
     private void moveBubble(NativeTaskClient.Task task, int x, int y) {
         if (busy || stopping || destroyed) return;
         busy = true;
