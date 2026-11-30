@@ -794,7 +794,7 @@
         app:title="Smart floating sidebar and launch memory"
         app:summary="Remember floating launches and open apps from any screen">
         <SwitchPreference app:key="smart-launch-memory-enabled" app:defaultValue="true"
-            app:title="Remember floating launch method" app:summary="A verified floating launch pins that exact app entry until cleared."/>
+            app:title="Remember floating launch method from search and history" app:summary="A verified floating launch pins that exact app entry until cleared. Sidebar launches always remember floating mode."/>
         <SwitchPreference app:key="smart-sidebar-enabled" app:defaultValue="false"
             app:title="Enable system-wide app sidebar" app:summary="Requires Smart S fullscreen app bubbles accessibility service, root and overlay permission."/>
         <Preference app:key="smart-sidebar-access" app:title="Open accessibility settings"

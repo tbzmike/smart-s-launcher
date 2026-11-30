@@ -482,6 +482,9 @@ public final class FreeformRealGesture207Test {
             prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,false).commit();
             assertFalse(SmartLaunchMemory.shouldFloat(app,a));assertTrue(SmartLaunchMemory.pinned(app,a));
             SmartLaunchMemory.remember(app,b);assertFalse(SmartLaunchMemory.pinned(app,b));
+            SmartLaunchMemory.rememberSidebar(app,b);
+            assertTrue("Explicit sidebar launches remain pinned even if automatic memory is off",SmartLaunchMemory.shouldFloat(app,b));
+            SmartLaunchMemory.clear(app,b);assertFalse(SmartLaunchMemory.shouldFloat(app,b));
             prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,true).commit();
             assertTrue(SmartLaunchMemory.shouldFloat(app,a));
             SmartLaunchMemory.clear(app,a);assertFalse(SmartLaunchMemory.shouldFloat(app,a));
@@ -960,8 +963,8 @@ public final class FreeformRealGesture207Test {
             shell("logcat -c");
             Rect texture=liveTexture(expanded,false,size);
             tap(texture.centerX(),texture.centerY());
-            await("touch routed to original virtual display",d->shell("logcat -d -s SmartMiniFixture:I").contains("tap "+id+" "+display));
-            // Two real consecutive touches must share one root input stream.
+            // Submit another touch immediately instead of running a privileged task snapshot
+            // between taps; verify the two actual target callbacks below.
             tap(texture.centerX(),texture.centerY());
             long repeatEnd=SystemClock.elapsedRealtime()+2500;
             String tapMarker="tap "+id+" "+display;
