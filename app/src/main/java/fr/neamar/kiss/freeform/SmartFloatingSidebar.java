@@ -182,6 +182,7 @@ final class SmartFloatingSidebar {
         try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();}
         catch(RuntimeException failure){adapter=null;return;}
         worker.execute(()->{
+            try {
             DataHandler data=KissApplication.getApplication(context).getDataHandler();
             List<AppPojo> source=data.getApplicationsWithoutExcluded();
             List<AppPojo> apps=new ArrayList<>();
@@ -194,6 +195,10 @@ final class SmartFloatingSidebar {
                 if(panel!=root||generation!=request)return;
                 all=apps;favorites=fav;recent=rec;empty.setText("No matching installed apps");filter();
             });
+            }catch(RuntimeException unavailable){
+                android.util.Log.w("SmartSidebar","Indexed application list unavailable",unavailable);
+                main.post(()->{if(panel==root&&generation==request)empty.setText("App list unavailable. Close and reopen.");});
+            }
         });
     }
     private void filter(){

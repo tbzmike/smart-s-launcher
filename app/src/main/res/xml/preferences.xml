@@ -799,6 +799,7 @@
             app:title="Enable system-wide app sidebar" app:summary="Requires Smart S fullscreen app bubbles accessibility service, root and overlay permission."/>
         <Preference app:key="smart-sidebar-access" app:title="Open accessibility settings"
             app:summary="Enable the existing Fullscreen app bubbles service to use the sidebar."/>
+        <Preference app:key="smart-sidebar-overlay-access" app:title="Grant floating window overlay permission" />
         <ListPreference app:key="smart-sidebar-side" app:dependency="smart-sidebar-enabled"
             app:title="Handle side" app:entries="@array/smart_sidebar_sides"
             app:entryValues="@array/smart_sidebar_side_values" app:defaultValue="right"/>

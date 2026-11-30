@@ -468,6 +468,98 @@ public final class FreeformRealGesture207Test {
         await("Remaining card closes independently",d->!d.getJSONArray("tasks").toString().contains(second));
     }
 
+    @Test public void launchMemoryIsExactAndSurvivesDisableUntilManualClear(){
+        SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
+        boolean original=SmartLaunchMemory.enabled(app);
+        String a="app://229-test/one",b="app://229-test/two";
+        try{
+            SmartLaunchMemory.clear(app,a);SmartLaunchMemory.clear(app,b);
+            prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,true).commit();
+            assertFalse(SmartLaunchMemory.shouldFloat(app,a));
+            SmartLaunchMemory.remember(app,a);
+            assertTrue(SmartLaunchMemory.shouldFloat(app,a));
+            assertFalse("Separate exact item must not inherit pin",SmartLaunchMemory.shouldFloat(app,b));
+            prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,false).commit();
+            assertFalse(SmartLaunchMemory.shouldFloat(app,a));assertTrue(SmartLaunchMemory.pinned(app,a));
+            SmartLaunchMemory.remember(app,b);assertFalse(SmartLaunchMemory.pinned(app,b));
+            prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,true).commit();
+            assertTrue(SmartLaunchMemory.shouldFloat(app,a));
+            SmartLaunchMemory.clear(app,a);assertFalse(SmartLaunchMemory.shouldFloat(app,a));
+        }finally{
+            SmartLaunchMemory.clear(app,a);SmartLaunchMemory.clear(app,b);
+            prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,original).commit();
+        }
+    }
+
+    @Test public void sidebarOpensExistingAppFromAnotherAppWithoutDuplicatingTask() throws Exception {
+        assertEquals("0",shell("su 0 id -u").trim());
+        SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
+        boolean rootBefore=prefs.getBoolean("root-mode",false), sidebarBefore=prefs.getBoolean("smart-sidebar-enabled",false);
+        boolean liveBefore=FreeformMinimizeStyle.live(app);
+        String oldSide=prefs.getString("smart-sidebar-side","right"),oldGesture=prefs.getString("smart-sidebar-gesture","both");
+        boolean oldSearch=prefs.getBoolean("smart-sidebar-search",true),oldClose=prefs.getBoolean("smart-sidebar-autoclose",true);
+        String previous=shell("settings get secure enabled_accessibility_services").trim();
+        String service=app.getPackageName()+"/fr.neamar.kiss.freeform.FullscreenBubbleService";
+        String enabled="null".equals(previous)||previous.isEmpty()?service:previous+":"+service;
+        android.accessibilityservice.AccessibilityServiceInfo uiInfo=ui.getServiceInfo();
+        int priorFlags=uiInfo.flags;
+        uiInfo.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(uiInfo);
+        assertTrue(prefs.edit().putBoolean("root-mode",true).putBoolean("smart-sidebar-enabled",true)
+                .putString("smart-sidebar-side","right").putString("smart-sidebar-gesture","both")
+                .putBoolean("smart-sidebar-search",true).putBoolean("smart-sidebar-autoclose",true).commit());
+        installRootTransport();FreeformMinimizeStyle.set(app,false);
+        try{
+            shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
+            shell("am force-stop "+PKG);
+            shell("am start -W --windowingMode 1 -n "+PKG+"/com.tbzmike.shortcutfixture.FixtureMainActivity");
+            int originalId=task(await("existing fixture app",d->task(d)!=null&&task(d).getBoolean("focused"))).getInt("id");
+            // The sidebar must be reachable from a different foreground app, not only Home.
+            shell("am start -W -a android.settings.SETTINGS");
+            shell("settings put secure enabled_accessibility_services "+enabled);
+            Rect handle=switchBubble("Smart S floating sidebar handle");
+            tap(handle.centerX(),handle.centerY());
+            switchBubble("Smart S floating app sidebar");
+            long deadline=SystemClock.elapsedRealtime()+15000;
+            boolean selected=false;
+            do{
+                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
+                    android.view.accessibility.AccessibilityNodeInfo node=window.getRoot();
+                    if(node==null)continue;
+                    for(android.view.accessibility.AccessibilityNodeInfo match:node.findAccessibilityNodeInfosByText("Search installed apps")){
+                        if(match.isEditable()){
+                            match.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS);
+                            android.os.Bundle value=new android.os.Bundle();
+                            value.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Shortcut Fixture");
+                            match.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,value);
+                        }
+                    }
+                    for(android.view.accessibility.AccessibilityNodeInfo match:node.findAccessibilityNodeInfosByText("Shortcut Fixture")){
+                        if(!"Shortcut Fixture".contentEquals(match.getText()==null?"":match.getText())||match.isEditable())continue;
+                        Rect row=new Rect();match.getBoundsInScreen(row);
+                        if(!row.isEmpty()){tap(row.centerX(),row.centerY());selected=true;break;}
+                    }
+                    if(selected)break;
+                }
+                if(!selected)SystemClock.sleep(250);
+            }while(!selected&&SystemClock.elapsedRealtime()<deadline);
+            assertTrue("Indexed fixture app must be selectable from sidebar",selected);
+            JSONObject opened=task(await("same task restored as floating from sidebar",d->task(d)!=null&&task(d).getInt("id")==originalId
+                    &&task(d).getInt("mode")==5&&task(d).getBoolean("visible")));
+            assertEquals(originalId,opened.getInt("id"));
+        }finally{
+            prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore).putString("smart-sidebar-side",oldSide)
+                    .putString("smart-sidebar-gesture",oldGesture).putBoolean("smart-sidebar-search",oldSearch)
+                    .putBoolean("smart-sidebar-autoclose",oldClose).commit();
+            if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");
+            else shell("settings put secure enabled_accessibility_services "+previous);
+            shell("am force-stop "+PKG);
+            FreeformMinimizeStyle.set(app,liveBefore);
+            FreeformTestTransport.install(null);prefs.edit().putBoolean("root-mode",rootBefore).commit();
+            uiInfo.flags=priorFlags;ui.setServiceInfo(uiInfo);
+        }
+    }
+
     @Test public void fullscreenLiveStackHomeSwipeAndRestore() throws Exception {
         assertEquals("0",shell("su 0 id -u").trim());
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);

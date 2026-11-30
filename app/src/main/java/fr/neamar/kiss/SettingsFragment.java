@@ -88,6 +88,14 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
 
         setPreferencesFromResource(R.xml.preferences, rootKey);
         configureFloatingHoldTimes();
+        Preference sidebarGroup=findPreference("smart-floating-sidebar-settings");
+        if(sidebarGroup!=null)sidebarGroup.setVisible(Build.VERSION.SDK_INT>=35);
+        Preference overlayAccess=findPreference("smart-sidebar-overlay-access");
+        if(overlayAccess!=null)overlayAccess.setOnPreferenceClickListener(pref->{
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:"+requireContext().getPackageName())));
+            return true;
+        });
         Preference sidebarAccess=findPreference("smart-sidebar-access");
         if(sidebarAccess!=null)sidebarAccess.setOnPreferenceClickListener(pref->{
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));

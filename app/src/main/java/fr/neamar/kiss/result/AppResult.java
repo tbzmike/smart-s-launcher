@@ -64,6 +64,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
     private boolean launchSucceeded = true;
     private boolean launchPending;
     private boolean freeformPending;
+    // Shared across recycled Result instances and the sidebar, scoped to an exact activity/profile.
+    private static final java.util.Set<String> FREEFORM_PENDING = new java.util.HashSet<>();
 
     AppResult(@NonNull AppPojo pojo) { super(pojo); }
 
@@ -294,12 +296,13 @@ public class AppResult extends ResultWithTags<AppPojo> {
         fr.neamar.kiss.freeform.SmartLaunchMemory.clear(context,pojo.getHistoryId());
         if(view!=null){
             TextView title=view.findViewById(R.id.item_app_name);
-            if(title!=null && title.getText().toString().endsWith(" 📌"))
+            if(title!=null && title.getText().toString().equals(pojo.getName()+" 📌"))
                 title.setText(title.getText().subSequence(0,title.length()-" 📌".length()));
         }
     }
 
-    boolean launchRemembered(Context context,View view,@Nullable fr.neamar.kiss.QueryInterface owner){
+    boolean launchRemembered(Context context,View view,@Nullable fr.neamar.kiss.searcher.QueryInterface owner){
+        synchronized(FREEFORM_PENDING){if(FREEFORM_PENDING.contains(pojo.getHistoryId()))return true;}
         if(!fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId()))return false;
         launchFreeform(context,view,false,owner);
         return true;
@@ -318,7 +321,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
     }
 
     private void launchFreeform(Context context,@Nullable View view,boolean remember,
-            @Nullable fr.neamar.kiss.QueryInterface owner) {
+            @Nullable fr.neamar.kiss.searcher.QueryInterface owner) {
         if (freeformPending) return;
         if (Build.VERSION.SDK_INT >= 35
                 && !android.provider.Settings.canDrawOverlays(context)
@@ -331,7 +334,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
     }
 
     private void launchFreeformInternal(Context context, @Nullable View view, boolean managed,boolean remember,
-            @Nullable fr.neamar.kiss.QueryInterface owner) {
+            @Nullable fr.neamar.kiss.searcher.QueryInterface owner) {
         if (freeformPending) return;
         if (Build.VERSION.SDK_INT < 24 || !pojo.userHandle.isCurrentUser()) return;
         if (!KissApplication.getApplication(context).getRootHandler().isRootActivated()) {
@@ -343,12 +346,13 @@ public class AppResult extends ResultWithTags<AppPojo> {
             Toast.makeText(context, R.string.freeform_frozen, Toast.LENGTH_LONG).show();
             return;
         }
+        synchronized(FREEFORM_PENDING){if(!FREEFORM_PENDING.add(pojo.getHistoryId()))return;}
         freeformPending = true;
         if (frozen) {
             AppLaunchUtils.ensurePackageEnabledAsync(context, pojo.packageName, getClassName(),
                     true, enabled -> {
                         if (!enabled) {
-                            freeformPending = false;
+                            finishFreeformRequest();
                             Toast.makeText(context, R.string.freeform_failed, Toast.LENGTH_LONG).show();
                             return;
                         }
@@ -359,11 +363,16 @@ public class AppResult extends ResultWithTags<AppPojo> {
         }
     }
 
+    private void finishFreeformRequest(){
+        freeformPending=false;
+        synchronized(FREEFORM_PENDING){FREEFORM_PENDING.remove(pojo.getHistoryId());}
+    }
+
     private void startFreeformOnWorker(Context context, @Nullable View view, boolean wasFrozen, boolean managed,
-            boolean remember,@Nullable fr.neamar.kiss.QueryInterface owner) {
+            boolean remember,@Nullable fr.neamar.kiss.searcher.QueryInterface owner) {
         if (managed && Build.VERSION.SDK_INT >= 35
                 && !fr.neamar.kiss.freeform.FreeformOverlayService.prepare(context)) {
-            freeformPending = false;
+            finishFreeformRequest();
             if (wasFrozen) AppLaunchUtils.refreshLauncherAfterEnable(context, pojo.packageName);
             Toast.makeText(context, R.string.freeform_control_failed, Toast.LENGTH_LONG).show();
             return;
@@ -384,7 +393,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             final int result = outcome;
             boolean accepted = result > 0;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                freeformPending = false;
+                finishFreeformRequest();
                 if (wasFrozen) {
                     pojo.setDisabled(false);
                     clearVisibleDisabledFilter(view);
@@ -531,7 +540,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
     @Override
     public void doLaunch(Context context, View v) {
-        if (launchPending) return;
+        if (launchPending || freeformPending) return;
         launchSucceeded = false;
         boolean wasFrozen = refreshLiveDisabledState(context);
         if (!wasFrozen) {
