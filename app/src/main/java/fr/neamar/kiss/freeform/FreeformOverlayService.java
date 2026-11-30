@@ -82,7 +82,24 @@ public final class FreeformOverlayService extends Service {
     private final java.util.Map<View, android.graphics.Point> overlayOrigins = new java.util.IdentityHashMap<>();
     @Nullable private GestureRun activeGesture;
     private boolean normalizeOnRefresh = true;
+    private final Rect lastDisplayArea=new Rect();
     private boolean visibilityPending=true;
+    private static long homeUntil;
+    public static void onHomePressed(Context context){
+        homeUntil=SystemClock.elapsedRealtime()+6000;
+        FreeformOverlayService service=active.get();
+        if(service!=null&&!service.destroyed)service.requestRefresh();
+        else if(FreeformSession.hasJournal(context))resumeIfNeeded(context);
+    }
+    static void editableFocused(int display,String pkg){
+        FreeformOverlayService service=active.get();
+        if(service==null||service.destroyed||service.busy||service.stopping||!LiveWindowInput.recentInput())return;
+        for(LiveMiniWindow mini:service.miniatures.values()){
+            if(!mini.dead&&!mini.miniature&&mini.task.display==display&&mini.task.pkg.equals(pkg)){
+                service.operate(mini.task,"nativeInput",null);return;
+            }
+        }
+    }
     static void temporaryVisibilityChanged(){
         FreeformOverlayService service=active.get();
         if(service!=null&&!service.destroyed){
@@ -304,7 +321,9 @@ public final class FreeformOverlayService extends Service {
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         signature = "";
-        normalizeOnRefresh = true;
+        Rect current=wm==null?new Rect():displayAreaFor(wm);
+        normalizeOnRefresh|=!current.equals(lastDisplayArea);
+        lastDisplayArea.set(current);
         if (activeGesture != null) activeGesture.cancel();
         if (dragging == 0) requestRefresh();
     }
@@ -359,11 +378,14 @@ public final class FreeformOverlayService extends Service {
             later(1000); return;
         }
         Rect area = displayAreaFor(wm);
+        lastDisplayArea.set(area);
         boolean normalize = normalizeOnRefresh;
         normalizeOnRefresh = false;
         final long generation=OPEN_GENERATION.get();
         final boolean visibilityChange=visibilityPending;
         final boolean hide=TemporaryFloatingVisibility.hidden();
+        final long homeRequest=homeUntil;
+        final boolean home=SystemClock.elapsedRealtime()<homeRequest;
         visibilityPending=false;
         refreshing = true;
         worker.execute(() -> {
@@ -371,6 +393,10 @@ public final class FreeformOverlayService extends Service {
             try {
                 if(visibilityChange||hide)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
+                if(home&&snapshot!=null&&FreeformSession.homeFocused(snapshot)){
+                    if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot))
+                        snapshot=FreeformSession.snapshot(this,area,false);
+                }
             }
             catch (RuntimeException failure) { snapshot = null; }
             final FreeformSession.Snapshot state = snapshot;
@@ -402,8 +428,10 @@ public final class FreeformOverlayService extends Service {
                     else later(1000);
                     return;
                 }
+                if(home&&homeUntil==homeRequest&&FreeformSession.homeFocused(state))homeUntil=0;
                 if (screenReady && dragging == 0) render(state);
                 if(visibilityPending){requestRefresh();return;}
+                if(homeUntil>SystemClock.elapsedRealtime()){later(250);return;}
                 boolean visible = false;
                 for (NativeTaskClient.Task task : state.tasks) {
                     FreeformSession.Entry entry = state.entries.get(task.id);
@@ -655,8 +683,7 @@ public final class FreeformOverlayService extends Service {
         final Rect screen=new Rect(), bounds=new Rect();
         android.view.Surface surface;
         boolean miniature, initialized, dead;
-        int imeBottom;
-        LiveMiniWindow(NativeTaskClient.Task task,android.util.Size size){
+         LiveMiniWindow(NativeTaskClient.Task task,android.util.Size size){
             this.task=task;this.size=size;
             input=new LiveWindowInput(FreeformOverlayService.this,task,size);
             view=new LinearLayout(windowContext);
@@ -710,14 +737,10 @@ public final class FreeformOverlayService extends Service {
             lp=params(dp(180),dp(300),0,0);
             lp.flags|=WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             lp.setTitle("Smart S live window "+task.id);
-            // The platform should layer its keyboard above this non-focusable overlay.
-            // If the ROM also publishes IME insets, temporarily fit the window above them.
-            // Do not write these transient bounds into the native task journal.
-            view.setOnApplyWindowInsetsListener((v,insets)->{
-                int bottom=insets.isVisible(WindowInsets.Type.ime())?insets.getInsets(WindowInsets.Type.ime()).bottom:0;
-                if(imeBottom!=bottom){imeBottom=bottom;requestRefresh();}
-                return insets;
-            });
+            // A live texture is not a native editable Android window. Transfer the
+            // exact task to a native freeform window for the platform's real input connection.
+            TextView keyboard=control("⌨",R.string.freeform_keyboard,()->operate(task,"nativeInput",null));
+            bar.addView(keyboard,2,new LinearLayout.LayoutParams(dp(32),dp(36)));
             View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
             icon.setOnTouchListener(move);label.setOnTouchListener(move);
             grip.setOnTouchListener(localGesture(true,false));
@@ -735,11 +758,7 @@ public final class FreeformOverlayService extends Service {
         private final View.OnTouchListener miniTouch=localGesture(false,true);
         void update(FreeformSession.Entry entry,Rect area){
             if(dead)return;
-            area=new Rect(area);
-            if(imeBottom>0){
-                int bottom=wm.getCurrentWindowMetrics().getBounds().bottom-imeBottom;
-                if(bottom>area.top+dp(90))area.bottom=Math.min(area.bottom,bottom);
-            }
+            // Never rescale a live surface in response to transient phone IME insets.
             screen.set(area);
             if(dragging>0)return;
             boolean small=entry.minimized;
@@ -1183,7 +1202,7 @@ public final class FreeformOverlayService extends Service {
         if(live!=null)live.input.cancel();
         main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
         // Do not leave standalone border strips on the old surface while Android reparents it.
-        if ("minimize".equals(action) || "maximize".equals(action) || "close".equals(action)) {
+        if ("minimize".equals(action) || "maximize".equals(action) || "close".equals(action) || "nativeInput".equals(action)) {
             Decoration decor = decorations.remove(task.id);
             if (decor != null) {
                 java.util.ArrayList<View> old = new java.util.ArrayList<>(decor.borders);

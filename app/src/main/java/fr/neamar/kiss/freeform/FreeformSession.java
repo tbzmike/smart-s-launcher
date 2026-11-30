@@ -441,14 +441,28 @@ final class FreeformSession {
                 if (entry.liveWindow && task.display == 0 && entry.minimized) {
                     entry.minimized = false; changed = true;
                 }
-                if (!entry.liveWindow && !entry.minimized && task.mode == 5 && !task.bounds.isEmpty()
-                        && !entry.popup.equals(task.bounds)) {
-                    entry.popup.set(task.bounds); changed = true;
-                }
+                // Keep the user's saved geometry. Native IME animations and temporary
+                // layout changes must not become a new permanent popup size.
             }
         }
         if (changed && !save(context, entries)) return null;
         return new Snapshot(tasks, entries);
+    }
+
+    static boolean homeFocused(Snapshot snapshot){
+        for(NativeTaskClient.Task t:snapshot.tasks)if(t.display==0&&t.type==2&&t.visible&&t.focused)return true;
+        return false;
+    }
+    static synchronized boolean minimizeMaximizedOnHome(Context c,Rect area,Snapshot snapshot){
+        if(!homeFocused(snapshot))return false;
+        boolean changed=false;
+        for(NativeTaskClient.Task task:snapshot.tasks){
+            Entry entry=snapshot.entries.get(task.id);
+            if(entry==null||entry.minimized||entry.temporarilyHidden||task.display!=0||task.mode!=1||task.focused
+                    ||!entry.component.equals(task.component))continue;
+            changed|=operate(c,task.id,task.component,"homeMinimize",null,area);
+        }
+        return changed;
     }
 
     @Nullable static synchronized java.util.Set<Integer> managedIds(Context context) {
@@ -489,6 +503,28 @@ final class FreeformSession {
         if (tasks == null) return false;
         NativeTaskClient.Task task = exact(tasks, entry);
         if (task == null) { entries.remove(id); save(context, entries); return false; }
+        if("nativeInput".equals(action)){
+            if(!entry.liveWindow||entry.minimized||task.display<=0)return false;
+            Rect popup=fit(entry.popup,popupArea(context,area),1);
+            NativeTaskClient.Task after=client.restoreObserved(task,popup);
+            if(after==null)after=awaitGeometry(client,id,component,5,popup,tolerance(context),false);
+            if(after==null||after.id!=id||!component.equals(after.component)||after.display!=0||after.mode!=5||!after.visible)return false;
+            entry.liveWindow=false;entry.minimized=false;
+            return save(context,entries);
+        }
+        if("homeMinimize".equals(action)){
+            if(!homeFocused(new Snapshot(tasks,entries))||task.display!=0||task.mode!=1||task.focused||entry.minimized)return false;
+            if(FreeformMinimizeStyle.live(context))
+                return startLive(context,client,task,entries,fit(entry.popup,popupArea(context,area),1),true)==OpenResult.VERIFIED;
+            boolean oldLive=entry.liveWindow;
+            entry.liveWindow=false;entry.minimized=true;
+            placeBubble(context,entry,entries,area);
+            if(!save(context,entries))return false;
+            if(client.park(task,"windows"))return true;
+            NativeTaskClient.Task current=exact(client.list(false),entry);
+            if(current!=null&&current.display==0){entry.liveWindow=oldLive;entry.minimized=false;save(context,entries);}
+            return false;
+        }
         if(entry.temporarilyHidden&&"restore".equals(action)){
             NativeTaskClient.Task restored=client.restoreObserved(task,fit(entry.popup,popupArea(context,area),1));
             if(restored==null)return false;
@@ -499,8 +535,7 @@ final class FreeformSession {
         // when a task ID is first registered. Existing playback is never restarted.
         if (!entry.liveWindow && FreeformMinimizeStyle.live(context)
                 && ("minimize".equals(action) || "restore".equals(action))) {
-            Rect saved = task.display==0 && task.mode==5 && !task.bounds.isEmpty()
-                    ? task.bounds : entry.popup;
+            Rect saved = !entry.popup.isEmpty()?entry.popup:task.bounds;
             return startLive(context,client,task,entries,fit(saved,popupArea(context,area),1),
                     "minimize".equals(action))==OpenResult.VERIFIED;
         }
@@ -550,7 +585,7 @@ final class FreeformSession {
         }
         if ("minimize".equals(action)) {
             if (entry.minimized || (task.mode != 5 && task.mode != 1) || entry.popup.isEmpty()) return false;
-            if (task.mode == 5 && !task.bounds.isEmpty()) entry.popup.set(task.bounds);
+            if (entry.popup.isEmpty() && task.mode == 5 && !task.bounds.isEmpty()) entry.popup.set(task.bounds);
             placeBubble(context, entry, entries, area);
             entry.minimized = true;
             if (!save(context, entries)) return false; // Never hide an unjournaled task.
@@ -596,7 +631,7 @@ final class FreeformSession {
                 entry.minimized=false;entry.temporarilyHidden=false;return save(context,entries);
             }
             if (entry.minimized || task.mode != 5) return false;
-            entry.popup.set(task.bounds);
+            if(entry.popup.isEmpty())entry.popup.set(task.bounds);
             if (!save(context, entries)) return false;
             // Android 15 can retain the old freeform compositor crop even after
             // the native resize and fullscreen bounds have been verified. Use the

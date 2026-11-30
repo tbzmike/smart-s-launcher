@@ -58,7 +58,14 @@ public final class FullscreenBubbleService extends AccessibilityService {
     private SmartFloatingSidebar sidebar;
     private final Runnable refresh = this::readTasks;
 
+    static final String SWITCHER_ENABLED="fullscreen-switcher-enabled";
     public static boolean enabled(Context c) {
+        return serviceAuthorized(c)&&switcherEnabled(c);
+    }
+    private static boolean switcherEnabled(Context c){
+        return androidx.preference.PreferenceManager.getDefaultSharedPreferences(c).getBoolean(SWITCHER_ENABLED,true);
+    }
+    public static boolean serviceAuthorized(Context c) {
         String list = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if (list != null) for (String name : list.split(":"))
             if (new ComponentName(c, FullscreenBubbleService.class).equals(ComponentName.unflattenFromString(name))) return true;
@@ -80,17 +87,33 @@ public final class FullscreenBubbleService extends AccessibilityService {
     public static void toggle(Activity activity) {
         FullscreenBubbleService instance = connected.get();
         if (instance != null) {
-            instance.saved.edit().clear().apply();
-            instance.shutdown();
-            instance.disableSelf();
+            boolean next=!switcherEnabled(activity);
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity).edit()
+                    .putBoolean(SWITCHER_ENABLED,next).apply();
+            instance.pendingForeground.clear();
+            instance.schedule();
+            Toast.makeText(activity,next?"Fullscreen bubbles enabled":"Fullscreen bubbles disabled; sidebar remains independent.",Toast.LENGTH_SHORT).show();
             return;
         }
         if (!KissApplication.getApplication(activity).getRootHandler().isRootActivated()) {
             Toast.makeText(activity, "Enable Smart S root mode to use fullscreen app bubbles.", Toast.LENGTH_LONG).show();
             return;
         }
-        Toast.makeText(activity, "Select Fullscreen app bubbles in Accessibility to switch it on or off.", Toast.LENGTH_LONG).show();
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity).edit().putBoolean(SWITCHER_ENABLED,true).apply();
+        Toast.makeText(activity, "Authorize Smart S floating controls in Accessibility.", Toast.LENGTH_LONG).show();
         activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    public static void authorizeSidebar(Activity activity){
+        if(!serviceAuthorized(activity)){
+            SharedPreferences prefs=androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity);
+            if(!prefs.contains(SWITCHER_ENABLED))prefs.edit().putBoolean(SWITCHER_ENABLED,false).apply();
+            activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
+    }
+    static void sidebarRunningRequested(){
+        FullscreenBubbleService service=connected.get();
+        if(service!=null)service.schedule();
     }
 
     @Override protected void onServiceConnected() {
@@ -138,6 +161,13 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (saved == null || stopped || event.getPackageName() == null) return;
+        // Only use the widget class and display identity, never inspect or store editor text.
+        if(event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED&&event.getDisplayId()>0){
+            String cls=String.valueOf(event.getClassName());
+            if(cls.endsWith("EditText")||cls.endsWith("AutoCompleteTextView"))
+                FreeformOverlayService.editableFocused(event.getDisplayId(),event.getPackageName().toString());
+            return;
+        }
         // A parked app's accessibility events are not a foreground change on
         // the phone. API 33+ supplies the originating display on the event.
         if(event.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY
@@ -149,7 +179,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         phoneForeground=pkg;
         // A fast app -> Home switch can finish before the asynchronous task read.
         // Keep the observed foreground package until a task snapshot consumes it.
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (switcherEnabled(this)&&event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !pkg.equals(getPackageName()) && !pkg.equals("com.android.systemui")) {
             if (pendingForeground.size() >= 16) pendingForeground.clear();
             pendingForeground.add(pkg);
@@ -159,11 +189,15 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     private void schedule() {
         if (stopped) return;
+        if(!switcherEnabled(this)&&!needsRecovery()&&(sidebar==null||!sidebar.wantsRunningTasks()))return;
         // Coalesce rather than continually postponing the read when multiple
         // live displays emit accessibility events.
         if (!main.hasCallbacks(refresh)) main.postDelayed(refresh, 24);
     }
 
+    private boolean needsRecovery(){
+        return saved!=null&&!saved.getStringSet("tracked",Collections.emptySet()).isEmpty();
+    }
     private void readTasks() {
         if (reading) { dirty = true; return; }
         reading = true;
@@ -183,6 +217,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     private void render(List<NativeTaskClient.Task> tasks, Set<Integer> managed) {
         if(sidebar!=null)sidebar.updateTasks(tasks);
+        boolean switcher=switcherEnabled(this);
         live.clear();
         Set<String> tracked = new HashSet<>(saved.getStringSet("tracked", Collections.emptySet()));
         Set<String> valid = new HashSet<>();
@@ -197,7 +232,10 @@ public final class FullscreenBubbleService extends AccessibilityService {
             if ((t.display==0 && t.mode != 1) || t.type != 1 || managed.contains(t.id) || t.pkg.equals(getPackageName())
                     || t.pkg.equals("com.android.systemui") || t.user != NativeTaskClient.USER) continue;
             String key = t.id + "|" + t.component;
-            if (t.display==0 && t.focused && t.visible && !locked) {
+            if(!switcher){
+                // Retain already parked recovery windows; never capture new fullscreen apps.
+                if(t.display==0||!tracked.contains(key))continue;
+            }else if (t.display==0 && t.focused && t.visible && !locked) {
                 tracked.add(key);attempted.remove(key);pendingForeground.remove(t.pkg);
             } else if (!locked && t.display==0 && pendingForeground.contains(t.pkg)
                     && counts.getOrDefault(t.pkg,0)==1) {
@@ -214,7 +252,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
                 if(t.display==0 && t.pkg.equals(lastPackage))continue;
                 wanted.add(t.id);
                 boolean needsPreview=miniatureMode && t.display>0 && LiveBubbleDisplays.previewSize(t)==null;
-                if ((t.display==0 || needsPreview) && attempted.add(key)) {
+                if (switcher&&(t.display==0 || needsPreview) && attempted.add(key)) {
                     promoting.add(key);
                     worker.execute(()->{
                         NativeTaskClient client=new NativeTaskClient(this);
@@ -231,7 +269,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
                         }
                         boolean foreground=current!=null&&current.display==0
                                 &&(current.focused||current.pkg.equals(phoneForeground));
-                        boolean ok=screenAvailable&&current!=null&&!foreground
+                        boolean ok=switcherEnabled(this)&&screenAvailable&&current!=null&&!foreground
                                 &&client.park(current,miniatureMode?"fullscreen-live":"fullscreen");
                         final NativeTaskClient.Task preview=ok&&miniatureMode?client.parkedPreview(t):null;
                         main.post(()->{

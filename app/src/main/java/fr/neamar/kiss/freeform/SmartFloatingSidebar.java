@@ -112,6 +112,7 @@ final class SmartFloatingSidebar {
         View old=handle;handle=null;remove(old);removingHandle=false;}
     void settingsVisible(boolean visible){if(settingsVisible==visible)return;settingsVisible=visible;sync();}
     void relayout(){close();dropHandle();sync();}
+    boolean wantsRunningTasks(){return panel!=null&&"Running".equals(section);}
     void updateTasks(List<NativeTaskClient.Task> tasks){
         if(!prefs.getBoolean("smart-sidebar-enabled",false))return;
         Set<String> next=new HashSet<>();
@@ -162,7 +163,8 @@ final class SmartFloatingSidebar {
             TextView tab=new TextView(context);tab.setText(name);tab.setTextColor(Color.WHITE);tab.setTextSize(11);tab.setGravity(Gravity.CENTER);
             tabsByName.put(name,tab);
             tab.setOnClickListener(v->{if(section.equals(name))return;rememberScroll();section=name;
-                prefs.edit().putString("sidebar-last-category",section).apply();filter();restoreScroll();paintTabs();});
+                prefs.edit().putString("sidebar-last-category",section).apply();filter();restoreScroll();paintTabs();
+                if(wantsRunningTasks())FullscreenBubbleService.sidebarRunningRequested();});
             tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(42),1));
         }root.addView(tabs);paintTabs();
         TextView empty=new TextView(context);empty.setText("Loading installed apps…");empty.setTextColor(Color.WHITE);empty.setPadding(dp(8),dp(8),dp(8),dp(8));root.addView(empty);
@@ -196,7 +198,8 @@ final class SmartFloatingSidebar {
         Rect bounds=wm.getCurrentWindowMetrics().getBounds();
         WindowManager.LayoutParams p=params(Math.min(dp(300),bounds.width()*3/4),Math.min(dp(520),bounds.height()*2/3),true,"Smart S floating app sidebar");
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
-        try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();}
+        try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();
+            if(wantsRunningTasks())FullscreenBubbleService.sidebarRunningRequested();}
         catch(RuntimeException failure){adapter=null;return;}
         // Reuse Android's existing provider loader pool, rather than blocking the native
         // task/gesture worker with PackageManager and catalog queries.

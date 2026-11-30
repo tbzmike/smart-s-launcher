@@ -98,7 +98,15 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         });
         Preference sidebarAccess=findPreference("smart-sidebar-access");
         if(sidebarAccess!=null)sidebarAccess.setOnPreferenceClickListener(pref->{
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            if(Build.VERSION.SDK_INT>=35&&!fr.neamar.kiss.freeform.FullscreenBubbleService.serviceAuthorized(requireContext()))
+                fr.neamar.kiss.freeform.FullscreenBubbleService.authorizeSidebar(requireActivity());
+            else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return true;
+        });
+        Preference sidebarEnabled=findPreference("smart-sidebar-enabled");
+        if(sidebarEnabled!=null)sidebarEnabled.setOnPreferenceChangeListener((pref,value)->{
+            if(Boolean.TRUE.equals(value)&&Build.VERSION.SDK_INT>=35)
+                fr.neamar.kiss.freeform.FullscreenBubbleService.authorizeSidebar(requireActivity());
             return true;
         });
         addPixelLauncherCleanupPreference(rootKey);

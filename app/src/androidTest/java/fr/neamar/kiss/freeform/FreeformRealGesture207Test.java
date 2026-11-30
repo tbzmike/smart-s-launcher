@@ -570,6 +570,7 @@ public final class FreeformRealGesture207Test {
         assertEquals("0",shell("su 0 id -u").trim());
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean rootBefore=prefs.getBoolean("root-mode",false), sidebarBefore=prefs.getBoolean("smart-sidebar-enabled",false);
+        boolean switcherBefore=prefs.getBoolean(FullscreenBubbleService.SWITCHER_ENABLED,true);
         boolean liveBefore=FreeformMinimizeStyle.live(app);
         boolean memoryBefore=SmartLaunchMemory.enabled(app),freezeBefore=prefs.getBoolean("freeze-history",false);
         boolean detectBefore=fr.neamar.kiss.utils.FrozenAppPreferences.detect(app);
@@ -584,6 +585,7 @@ public final class FreeformRealGesture207Test {
         uiInfo.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         ui.setServiceInfo(uiInfo);
         assertTrue(prefs.edit().putBoolean("root-mode",true).putBoolean("smart-sidebar-enabled",true)
+                .putBoolean(FullscreenBubbleService.SWITCHER_ENABLED,false)
                 .putBoolean(SmartLaunchMemory.ENABLED,true).putBoolean("freeze-history",false)
                 .putString("smart-sidebar-side","right").putString("smart-sidebar-gesture","both")
                 .putBoolean("smart-sidebar-search",true).putBoolean("smart-sidebar-autoclose",true).commit());
@@ -622,6 +624,8 @@ public final class FreeformRealGesture207Test {
             shell("am start -W -a android.settings.SETTINGS");
             shell("settings put secure enabled_accessibility_services "+enabled);
             Rect handle=switchBubble("Smart S floating sidebar handle");
+            assertTrue("Shared permission is authorized",FullscreenBubbleService.serviceAuthorized(app));
+            assertFalse("Sidebar remains usable with fullscreen bubbles off",FullscreenBubbleService.enabled(app));
             tap(handle.centerX(),handle.centerY());
             switchBubble("Smart S floating app sidebar");
             selectSidebarRow(PKG,"Shortcut Fixture",false);
@@ -694,6 +698,7 @@ public final class FreeformRealGesture207Test {
             prefs.edit().putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_DETECT,detectBefore)
                     .putBoolean(fr.neamar.kiss.utils.FrozenAppPreferences.PREF_AUTO_ENABLE,autoBefore).commit();
             prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore)
+                    .putBoolean(FullscreenBubbleService.SWITCHER_ENABLED,switcherBefore)
                     .putBoolean(SmartLaunchMemory.ENABLED,memoryBefore).putBoolean("freeze-history",freezeBefore)
                     .putString("smart-sidebar-side",oldSide)
                     .putString("smart-sidebar-gesture",oldGesture).putBoolean("smart-sidebar-search",oldSearch)
@@ -1135,6 +1140,18 @@ public final class FreeformRealGesture207Test {
             assertEquals("Same PID after maximize and restore",pid,shell("pidof "+PKG).trim().split("\\s+")[0]);
             livePixels("live-after-maximize.png",liveTexture(restored,false,size));
             assertEquals("Live window return retains Activity",liveActivity,activityState(id,display,liveReturnStarted));
+            // Home after maximizing must return this exact managed task to a miniature.
+            tap(restored.right-dp(53),restored.top+dp(20));
+            await("fullscreen before actual Home",d->task(d)!=null&&task(d).getInt("id")==id
+                    &&task(d).getInt("display")==0&&task(d).getInt("mode")==1&&task(d).getBoolean("focused"));
+            long homeStart=SystemClock.elapsedRealtime();
+            shell("input keyevent KEYCODE_HOME");
+            Rect homeMini=liveOverlay(true);
+            assertEquals("Home retains task",id,task(state()).getInt("id"));
+            assertEquals("Home retains Activity",liveActivity,activityState(id,display,homeStart));
+            tap(homeMini.centerX(),homeMini.centerY());
+            restored=liveOverlay(false);
+            assertTrue("Home restores last size",FreeformGeometry.near(expanded,restored,dp(5)));
             // The close button is in the same integrated window container.
             tap(restored.right-dp(19),restored.top+dp(20));
             await("close removes only selected live task",d->task(d)==null);

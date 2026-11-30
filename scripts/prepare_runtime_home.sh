@@ -25,7 +25,7 @@ stable=0
 for attempt in $(seq 1 90); do
   boot="$(adb shell getprop sys.boot_completed | tr -d '\r')"
   anim="$(adb shell getprop init.svc.bootanim | tr -d '\r')"
-  focus="$(adb shell dumpsys window windows | grep 'mCurrentFocus=' | head -n 1 || true)"
+  focus="$(adb shell dumpsys window | grep -E 'mCurrentFocus[[:space:]]*=' | grep -F "$component" | head -n 1 || true)"
   if [[ "$boot" == 1 && ( "$anim" == stopped || -z "$anim" ) && "$focus" == *"$pkg/fr.neamar.kiss.MainActivity"* ]]; then
     stable=$((stable+1))
     if [ "$stable" -ge 3 ]; then
