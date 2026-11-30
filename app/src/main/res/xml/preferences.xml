@@ -789,6 +789,33 @@
             app:min="2" android:max="10" app:defaultValue="5"
             app:seekBarIncrement="1" app:showSeekBarValue="true" />
     </PreferenceScreen>
+    <PreferenceScreen
+        app:key="smart-floating-sidebar-settings"
+        app:title="Smart floating sidebar and launch memory"
+        app:summary="Remember floating launches and open apps from any screen">
+        <SwitchPreference app:key="smart-launch-memory-enabled" app:defaultValue="true"
+            app:title="Remember floating launch method" app:summary="A verified floating launch pins that exact app entry until cleared."/>
+        <SwitchPreference app:key="smart-sidebar-enabled" app:defaultValue="false"
+            app:title="Enable system-wide app sidebar" app:summary="Requires Smart S fullscreen app bubbles accessibility service, root and overlay permission."/>
+        <Preference app:key="smart-sidebar-access" app:title="Open accessibility settings"
+            app:summary="Enable the existing Fullscreen app bubbles service to use the sidebar."/>
+        <ListPreference app:key="smart-sidebar-side" app:dependency="smart-sidebar-enabled"
+            app:title="Handle side" app:entries="@array/smart_sidebar_sides"
+            app:entryValues="@array/smart_sidebar_side_values" app:defaultValue="right"/>
+        <ListPreference app:key="smart-sidebar-gesture" app:dependency="smart-sidebar-enabled"
+            app:title="Activation gesture" app:entries="@array/smart_sidebar_gestures"
+            app:entryValues="@array/smart_sidebar_gesture_values" app:defaultValue="both"/>
+        <SeekBarPreference app:key="smart-sidebar-length" app:dependency="smart-sidebar-enabled"
+            app:title="Handle length (dp)" app:min="20" android:max="120"
+            app:defaultValue="45" app:seekBarIncrement="5" app:showSeekBarValue="true"/>
+        <SeekBarPreference app:key="smart-sidebar-opacity" app:dependency="smart-sidebar-enabled"
+            app:title="Handle opacity (%)" app:min="10" android:max="100"
+            app:defaultValue="55" app:seekBarIncrement="5" app:showSeekBarValue="true"/>
+        <SwitchPreference app:key="smart-sidebar-search" app:dependency="smart-sidebar-enabled"
+            app:defaultValue="true" app:title="Show app search"/>
+        <SwitchPreference app:key="smart-sidebar-autoclose" app:dependency="smart-sidebar-enabled"
+            app:defaultValue="true" app:title="Close sidebar after launching"/>
+    </PreferenceScreen>
     <Preference
         app:key="rate-app"
         app:title="@string/rate_the_app" />

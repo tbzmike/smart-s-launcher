@@ -31,6 +31,7 @@ public final class TemporaryFloatingVisibility {
             try{apply(e.getKey(),e.getValue());}catch(RuntimeException ignored){}
         }
         FreeformOverlayService.temporaryVisibilityChanged();
+        FullscreenBubbleService.sidebarVisibilityChanged();
     }
     private static WindowManager.LayoutParams effective(Window w){
         if(!hidden)return w.desired;

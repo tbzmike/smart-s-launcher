@@ -37,4 +37,9 @@
     <string name="fullscreen_motion_title">Fullscreen animation speed</string>
     <string name="fullscreen_motion_off">Off (instant)</string>
     <string name="miniature_transition_animations">Miniature transition animations</string>
+    <string name="menu_clear_launch_method">Clear saved launch method</string>
+    <string-array name="smart_sidebar_sides"><item>Left</item><item>Right</item></string-array>
+    <string-array name="smart_sidebar_side_values"><item>left</item><item>right</item></string-array>
+    <string-array name="smart_sidebar_gestures"><item>Tap</item><item>Swipe inward</item><item>Both</item></string-array>
+    <string-array name="smart_sidebar_gesture_values"><item>tap</item><item>swipe</item><item>both</item></string-array>
 </resources>

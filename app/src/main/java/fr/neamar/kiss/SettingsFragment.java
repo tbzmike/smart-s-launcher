@@ -88,6 +88,11 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
 
         setPreferencesFromResource(R.xml.preferences, rootKey);
         configureFloatingHoldTimes();
+        Preference sidebarAccess=findPreference("smart-sidebar-access");
+        if(sidebarAccess!=null)sidebarAccess.setOnPreferenceClickListener(pref->{
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return true;
+        });
         addPixelLauncherCleanupPreference(rootKey);
         addAppUpdatePreferences(rootKey);
         addAutoDataPreferences(rootKey);

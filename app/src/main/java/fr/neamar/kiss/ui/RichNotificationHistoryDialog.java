@@ -50,11 +50,15 @@ public final class RichNotificationHistoryDialog {
 
     /** Only app entries supply this exact app action. Exact notification destinations stay intact. */
     public static boolean showLatest(Context context, String packageName, Runnable freeformAction) {
+        return showLatest(context,packageName,freeformAction,null);
+    }
+
+    public static boolean showLatest(Context context, String packageName, Runnable freeformAction,Runnable clearLaunchAction) {
         if (context == null || packageName == null || packageName.isEmpty()) return false;
         List<NotificationHistoryRecord> records = SmartStateStore.queryNotifications(
                 context, packageName, null, 0);
         if (records.isEmpty()) return false;
-        new Session(context, packageName, records, 0, freeformAction).show();
+        new Session(context, packageName, records, 0, freeformAction,clearLaunchAction).show();
         return true;
     }
 
@@ -144,11 +148,11 @@ public final class RichNotificationHistoryDialog {
 
         Session(Context context, String packageName, List<NotificationHistoryRecord> records,
                 int startIndex) {
-            this(context, packageName, records, startIndex, null);
+            this(context, packageName, records, startIndex, null,null);
         }
 
         Session(Context context, String packageName, List<NotificationHistoryRecord> records,
-                int startIndex, Runnable freeformAction) {
+                int startIndex, Runnable freeformAction,Runnable clearLaunchAction) {
             this.context = context;
             this.packageName = packageName;
             this.records = records;
@@ -235,6 +239,8 @@ public final class RichNotificationHistoryDialog {
                 builder.setPositiveButton(fr.neamar.kiss.R.string.menu_app_freeform,
                         (ignored, which) -> freeformAction.run());
             }
+            if(clearLaunchAction!=null)builder.setNeutralButton(fr.neamar.kiss.R.string.menu_clear_launch_method,
+                    (ignored,which)->clearLaunchAction.run());
             dialog = builder.create();
         }
 

@@ -74,6 +74,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
         TextView appName = view.findViewById(R.id.item_app_name);
         displayHighlighted(pojo.normalizedName, pojo.getName(), fuzzyScore, appName, context);
+        if (fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId()))
+            appName.append(" 📌");
 
         TextView tagsView = view.findViewById(R.id.item_app_tag);
         displayTags(context, fuzzyScore, tagsView);
@@ -204,6 +206,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
         super.buildPopupMenu(context, adapter);
         if (Build.VERSION.SDK_INT >= 24 && pojo.userHandle.isCurrentUser()) {
             adapter.add(new ListPopup.Item(context, R.string.menu_app_freeform));
+            if (fr.neamar.kiss.freeform.SmartLaunchMemory.pinned(context,pojo.getHistoryId()))
+                adapter.add(new ListPopup.Item(context, R.string.menu_clear_launch_method));
         }
         adapter.add(new ListPopup.Item(context, R.string.menu_app_usage_history));
         adapter.add(new ListPopup.Item(context, R.string.menu_exclude));
@@ -237,6 +241,11 @@ public class AppResult extends ResultWithTags<AppPojo> {
             launchFreeform(context, parentView);
             return true;
         }
+        if (stringId == R.string.menu_clear_launch_method) {
+            clearLaunchMethod(context,parentView);
+            parent.notifyDataSetChanged();
+            return true;
+        }
         if (stringId == R.string.menu_app_usage_history) {
             AppUsageActivity.openForPackage(context, pojo.packageName, pojo.getName());
             return true;
@@ -266,31 +275,63 @@ public class AppResult extends ResultWithTags<AppPojo> {
     /** Read-only app actions remain available with the launcher editing lock enabled. */
     @Override public boolean showLockedFreeform(Context context, @Nullable View anchor) {
         if (Build.VERSION.SDK_INT < 24 || !pojo.userHandle.isCurrentUser()) return false;
+        boolean pinned=fr.neamar.kiss.freeform.SmartLaunchMemory.pinned(context,pojo.getHistoryId());
+        Runnable clear=pinned?()->clearLaunchMethod(context,anchor):null;
         if (fr.neamar.kiss.ui.RichNotificationHistoryDialog.showLatest(
-                context, pojo.packageName, () -> launchFreeform(context, anchor))) return true;
+                context, pojo.packageName, () -> launchFreeform(context, anchor),clear)) return true;
         new AlertDialog.Builder(context)
                 .setTitle(pojo.getName())
-                .setItems(new CharSequence[]{context.getString(R.string.menu_app_freeform)},
-                        (dialog, which) -> launchFreeform(context, anchor))
+                .setItems(pinned?new CharSequence[]{context.getString(R.string.menu_app_freeform),
+                        context.getString(R.string.menu_clear_launch_method)}
+                        :new CharSequence[]{context.getString(R.string.menu_app_freeform)},
+                        (dialog, which) -> {if(which==0)launchFreeform(context, anchor);else clearLaunchMethod(context,anchor);})
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
         return true;
     }
 
-    /** Explicit alternative launch; ordinary taps and existing shortcuts remain untouched. */
+    private void clearLaunchMethod(Context context,@Nullable View view){
+        fr.neamar.kiss.freeform.SmartLaunchMemory.clear(context,pojo.getHistoryId());
+        if(view!=null){
+            TextView title=view.findViewById(R.id.item_app_name);
+            if(title!=null && title.getText().toString().endsWith(" 📌"))
+                title.setText(title.getText().subSequence(0,title.length()-" 📌".length()));
+        }
+    }
+
+    boolean launchRemembered(Context context,View view,@Nullable fr.neamar.kiss.QueryInterface owner){
+        if(!fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId()))return false;
+        launchFreeform(context,view,false,owner);
+        return true;
+    }
+
+    /** Sidebar uses the very same app and frozen-app launch route, without changing the user's pin. */
+    public void launchFromSidebar(Context context){
+        if(Build.VERSION.SDK_INT<35 || !android.provider.Settings.canDrawOverlays(context)){
+            Toast.makeText(context,R.string.freeform_permission_retry,Toast.LENGTH_LONG).show();return;
+        }
+        launchFreeformInternal(context,null,true,false,null);
+    }
+
     void launchFreeform(Context context, @Nullable View view) {
+        launchFreeform(context,view,true,null);
+    }
+
+    private void launchFreeform(Context context,@Nullable View view,boolean remember,
+            @Nullable fr.neamar.kiss.QueryInterface owner) {
         if (freeformPending) return;
         if (Build.VERSION.SDK_INT >= 35
                 && !android.provider.Settings.canDrawOverlays(context)
                 && KissApplication.getApplication(context).getRootHandler().isRootActivated()) {
             fr.neamar.kiss.freeform.FreeformOverlayService.askPermission(context,
-                    () -> launchFreeformInternal(context, view, false));
+                    () -> launchFreeformInternal(context, view, false,remember,owner));
             return;
         }
-        launchFreeformInternal(context, view, Build.VERSION.SDK_INT >= 35);
+        launchFreeformInternal(context, view, Build.VERSION.SDK_INT >= 35,remember,owner);
     }
 
-    private void launchFreeformInternal(Context context, @Nullable View view, boolean managed) {
+    private void launchFreeformInternal(Context context, @Nullable View view, boolean managed,boolean remember,
+            @Nullable fr.neamar.kiss.QueryInterface owner) {
         if (freeformPending) return;
         if (Build.VERSION.SDK_INT < 24 || !pojo.userHandle.isCurrentUser()) return;
         if (!KissApplication.getApplication(context).getRootHandler().isRootActivated()) {
@@ -311,14 +352,15 @@ public class AppResult extends ResultWithTags<AppPojo> {
                             Toast.makeText(context, R.string.freeform_failed, Toast.LENGTH_LONG).show();
                             return;
                         }
-                        startFreeformOnWorker(context, view, true, managed);
+                        startFreeformOnWorker(context, view, true, managed,remember,owner);
                     });
         } else {
-            startFreeformOnWorker(context, view, false, managed);
+            startFreeformOnWorker(context, view, false, managed,remember,owner);
         }
     }
 
-    private void startFreeformOnWorker(Context context, @Nullable View view, boolean wasFrozen, boolean managed) {
+    private void startFreeformOnWorker(Context context, @Nullable View view, boolean wasFrozen, boolean managed,
+            boolean remember,@Nullable fr.neamar.kiss.QueryInterface owner) {
         if (managed && Build.VERSION.SDK_INT >= 35
                 && !fr.neamar.kiss.freeform.FreeformOverlayService.prepare(context)) {
             freeformPending = false;
@@ -352,7 +394,16 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 if (accepted) {
                     markLaunchSucceeded(wasFrozen, view);
                     rememberSuccessfulHistoryTarget(context);
-                    recordLaunch(context, null);
+                    if(remember && result==1 && !PreferenceManager.getDefaultSharedPreferences(context)
+                            .getBoolean("freeze-history",false)
+                            && !KissApplication.getApplication(context).getDataHandler().getExcludedFromHistory().contains(pojo.getHistoryId())){
+                        fr.neamar.kiss.freeform.SmartLaunchMemory.remember(context,pojo.getHistoryId());
+                        if(view!=null && fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId())){
+                            TextView title=view.findViewById(R.id.item_app_name);
+                            if(title!=null && title.getText().toString().equals(pojo.getName()))title.append(" 📌");
+                        }
+                    }
+                    recordLaunch(context, owner);
                     Toast.makeText(context, result == 1 ? R.string.freeform_ready
                             : R.string.freeform_requested, Toast.LENGTH_SHORT).show();
                 } else {

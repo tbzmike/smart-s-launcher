@@ -548,6 +548,9 @@ public abstract class Result<T extends Pojo> {
     }
 
     public final void launch(Context context, View v, @Nullable QueryInterface queryInterface) {
+        // A saved alternate launch owns its asynchronous history completion.
+        // Do not also enter the ordinary fullscreen launch / history path.
+        if (this instanceof AppResult && ((AppResult)this).launchRemembered(context,v,queryInterface)) return;
         launchOwner = new WeakReference<>(queryInterface);
         Log.i(this.getClass().getSimpleName(), "Launching " + pojo.id);
 
