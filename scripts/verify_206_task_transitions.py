@@ -63,7 +63,13 @@ tasks()
 for pkg in (first_pkg, second_pkg):
     shell("am force-stop " + pkg)
     output = shell("am start -W --windowingMode 5 -n " + pkg + "/com.tbzmike.shortcutfixture.FixtureFreeformActivity")
+    print("Native launch:", pkg, output, flush=True)
     assert "Error" not in output, output
+    # Observe each original launch before starting another. No relaunch or forced
+    # conversion from fullscreen is allowed to conceal a broken freeform start.
+    wait_for("original native freeform launch " + pkg, lambda rows:
+             task_for(rows, pkg) and task_for(rows, pkg)["mode"] == 5
+             and task_for(rows, pkg)["visible"], attempts=24)
 
 
 rows = wait_for("two real independent native freeform tasks", lambda rows:

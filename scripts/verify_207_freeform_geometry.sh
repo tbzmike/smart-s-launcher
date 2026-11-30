@@ -54,9 +54,21 @@ for attempt in $(seq 1 180); do
 done
 test "$booted" = 1
 ensure_root
-adb shell input keyevent 82
+# Read back the actual persisted developer settings after boot, before opening fixtures.
 mkdir -p verification-results
-python3 scripts/verify_206_task_transitions.py | tee verification-results/native-freeform-transitions.log
+for setting in enable_freeform_support force_resizable_activities enable_non_resizable_multi_window; do
+  value="$(adb shell settings get global "$setting" | tr -d '\r')"
+  echo "$setting=$value" | tee -a verification-results/native-freeform-settings.log
+  test "$value" = 1
+done
+bash scripts/prepare_runtime_home.sh native-after-reboot
+if ! python3 scripts/verify_206_task_transitions.py | tee verification-results/native-freeform-transitions.log; then
+  adb shell dumpsys activity settings > verification-results/native-failure-activity-settings.txt || true
+  adb shell dumpsys activity activities > verification-results/native-failure-tasks.txt || true
+  adb shell dumpsys window > verification-results/native-failure-window.txt || true
+  adb logcat -d -t 1800 > verification-results/native-failure-logcat.txt || true
+  exit 1
+fi
 
 # Reinstall the unminified instrumentation build only for the real service/touch test.
 # The preceding native transition test ran against the minified app_process helper.
@@ -83,9 +95,7 @@ adb shell appops set com.tbzmike.smartslauncher.debug SYSTEM_ALERT_WINDOW allow
 adb shell am force-stop com.tbzmike.smartslauncher.debug
 # Exercise Home with the launcher under test. The stock Pixel launcher in the
 # emulator can leave its own ANR dialog covering otherwise valid app pixels.
-adb shell cmd package set-home-activity --user 0 com.tbzmike.smartslauncher.debug/fr.neamar.kiss.MainActivity
-adb shell am force-stop com.google.android.apps.nexuslauncher
-adb shell input keyevent KEYCODE_HOME
+bash scripts/prepare_runtime_home.sh gestures-before-tests
 file=verification-results/freeform-real-gestures.log
 # Collect screenshots even if the test fails. Never skip the test or accept an assertion failure.
 set +e

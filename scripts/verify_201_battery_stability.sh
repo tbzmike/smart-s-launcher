@@ -19,9 +19,7 @@ else
   adb install -r -g app/build/outputs/apk/debug/app-debug.apk
   adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 fi
-adb shell svc power stayon true
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
+bash scripts/prepare_runtime_home.sh history-before-tests
 mkdir -p verification-results
 for test in \
   fr.neamar.kiss.result.ExactHistoryPopup200Test \
@@ -41,7 +39,11 @@ for test in \
   file="verification-results/$(echo "$test" | tr '.' '_').log"
   adb shell am instrument -w -r -e class "$test" \
     com.tbzmike.smartslauncher.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$file"
-  grep -E 'OK \([0-9]+ tests?\)' "$file"
+  if ! grep -qE 'OK \([0-9]+ tests?\)' "$file"; then
+    adb shell dumpsys window > "$file.window.txt" || true
+    adb logcat -d -t 1500 > "$file.logcat.txt" || true
+    exit 1
+  fi
   grep -F 'INSTRUMENTATION_CODE: -1' "$file"
 done
 echo 'PASS: Real exact popup, ordinary taps, time range and retained regressions'
