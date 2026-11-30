@@ -406,9 +406,10 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 if (accepted) {
                     markLaunchSucceeded(wasFrozen, view);
                     rememberSuccessfulHistoryTarget(context);
-                    if(remember && result==1 && !PreferenceManager.getDefaultSharedPreferences(context)
+                    boolean historyAllowed=!PreferenceManager.getDefaultSharedPreferences(context)
                             .getBoolean("freeze-history",false)
-                            && !KissApplication.getApplication(context).getDataHandler().getExcludedFromHistory().contains(pojo.getHistoryId())){
+                            && !KissApplication.getApplication(context).getDataHandler().getExcludedFromHistory().contains(pojo.getHistoryId());
+                    if(remember && result==1 && historyAllowed){
                         fr.neamar.kiss.freeform.SmartLaunchMemory.remember(context,pojo.getHistoryId());
                         if(view!=null && fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId())){
                             TextView title=view.findViewById(R.id.item_app_name);
@@ -416,6 +417,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
                         }
                     }
                     recordLaunch(context, owner);
+                    if(historyAllowed)context.sendBroadcast(new Intent(fr.neamar.kiss.MainActivity.FLOATING_HISTORY_CHANGED)
+                            .setPackage(context.getPackageName()));
                     Toast.makeText(context, result == 1 ? R.string.freeform_ready
                             : R.string.freeform_requested, Toast.LENGTH_SHORT).show();
                 } else {

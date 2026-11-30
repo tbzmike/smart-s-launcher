@@ -649,6 +649,7 @@ public final class FreeformOverlayService extends Service {
         final Rect screen=new Rect(), bounds=new Rect();
         android.view.Surface surface;
         boolean miniature, initialized, dead;
+        int imeBottom;
         LiveMiniWindow(NativeTaskClient.Task task,android.util.Size size){
             this.task=task;this.size=size;
             input=new LiveWindowInput(FreeformOverlayService.this,task,size);
@@ -703,6 +704,14 @@ public final class FreeformOverlayService extends Service {
             lp=params(dp(180),dp(300),0,0);
             lp.flags|=WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             lp.setTitle("Smart S live window "+task.id);
+            // The platform should layer its keyboard above this non-focusable overlay.
+            // If the ROM also publishes IME insets, temporarily fit the window above them.
+            // Do not write these transient bounds into the native task journal.
+            view.setOnApplyWindowInsetsListener((v,insets)->{
+                int bottom=insets.isVisible(WindowInsets.Type.ime())?insets.getInsets(WindowInsets.Type.ime()).bottom:0;
+                if(imeBottom!=bottom){imeBottom=bottom;requestRefresh();}
+                return insets;
+            });
             View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
             icon.setOnTouchListener(move);label.setOnTouchListener(move);
             grip.setOnTouchListener(localGesture(true,false));
@@ -720,6 +729,11 @@ public final class FreeformOverlayService extends Service {
         private final View.OnTouchListener miniTouch=localGesture(false,true);
         void update(FreeformSession.Entry entry,Rect area){
             if(dead)return;
+            area=new Rect(area);
+            if(imeBottom>0){
+                int bottom=wm.getCurrentWindowMetrics().getBounds().bottom-imeBottom;
+                if(bottom>area.top+dp(90))area.bottom=Math.min(area.bottom,bottom);
+            }
             screen.set(area);
             if(dragging>0)return;
             boolean small=entry.minimized;

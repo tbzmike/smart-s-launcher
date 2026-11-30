@@ -94,6 +94,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
     public static final String EXTRA_NOTIFICATION_POSTED =
             "fr.neamar.summon.extra.NOTIFICATION_POSTED";
     public static final String REFRESH_FAVORITES = "fr.neamar.summon.REFRESH_FAVORITES";
+    public static final String FLOATING_HISTORY_CHANGED = "fr.neamar.summon.FLOATING_HISTORY_CHANGED";
     public static final String EXTRA_VISUALS_ONLY = "smart_s_visuals_only";
     public static final String EXTRA_FORCE_VISIBLE_REBIND =
             "fr.neamar.summon.extra.FORCE_VISIBLE_REBIND";
@@ -280,9 +281,24 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
         IntentFilter intentFilterLoad = new IntentFilter(START_LOAD);
         IntentFilter intentFilterLoadOver = new IntentFilter(LOAD_OVER);
         IntentFilter intentFilterRefresh = new IntentFilter(REFRESH_FAVORITES);
+        intentFilterRefresh.addAction(FLOATING_HISTORY_CHANGED);
         mReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (FLOATING_HISTORY_CHANGED.equals(intent.getAction())) {
+                    // A sidebar launch can succeed with no Home Activity or QueryInterface.
+                    // Refresh the existing History path, not the app index or semantic engine.
+                    if(!launcherUiResumed || searchEditText==null){
+                        pendingBackgroundRefresh=true;
+                    }else if(TextUtils.isEmpty(searchEditText.getText())&&!isViewingAllApps()){
+                        prepareExplicitHistoryLaunchReorder();
+                        updateSearchRecords();
+                    }else{
+                        // Do not clear a query which the user was typing.
+                        pendingBackgroundRefresh=true;
+                    }
+                    return;
+                }
                 if (REFRESH_FAVORITES.equals(intent.getAction())) {
                     onFavoriteChange();
                     if (prefs.getBoolean("exclude-favorites-history", false)) {

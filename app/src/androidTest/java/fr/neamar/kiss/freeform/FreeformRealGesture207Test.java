@@ -496,6 +496,7 @@ public final class FreeformRealGesture207Test {
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean rootBefore=prefs.getBoolean("root-mode",false), sidebarBefore=prefs.getBoolean("smart-sidebar-enabled",false);
         boolean liveBefore=FreeformMinimizeStyle.live(app);
+        boolean memoryBefore=SmartLaunchMemory.enabled(app),freezeBefore=prefs.getBoolean("freeze-history",false);
         String oldSide=prefs.getString("smart-sidebar-side","right"),oldGesture=prefs.getString("smart-sidebar-gesture","both");
         boolean oldSearch=prefs.getBoolean("smart-sidebar-search",true),oldClose=prefs.getBoolean("smart-sidebar-autoclose",true);
         String previous=shell("settings get secure enabled_accessibility_services").trim();
@@ -506,6 +507,7 @@ public final class FreeformRealGesture207Test {
         uiInfo.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         ui.setServiceInfo(uiInfo);
         assertTrue(prefs.edit().putBoolean("root-mode",true).putBoolean("smart-sidebar-enabled",true)
+                .putBoolean(SmartLaunchMemory.ENABLED,true).putBoolean("freeze-history",false)
                 .putString("smart-sidebar-side","right").putString("smart-sidebar-gesture","both")
                 .putBoolean("smart-sidebar-search",true).putBoolean("smart-sidebar-autoclose",true).commit());
         installRootTransport();FreeformMinimizeStyle.set(app,false);
@@ -569,7 +571,9 @@ public final class FreeformRealGesture207Test {
             assertTrue("Sidebar launch remembers floating mode",SmartLaunchMemory.pinned(app,historyId));
             SmartLaunchMemory.clear(app,historyId);
         }finally{
-            prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore).putString("smart-sidebar-side",oldSide)
+            prefs.edit().putBoolean("smart-sidebar-enabled",sidebarBefore)
+                    .putBoolean(SmartLaunchMemory.ENABLED,memoryBefore).putBoolean("freeze-history",freezeBefore)
+                    .putString("smart-sidebar-side",oldSide)
                     .putString("smart-sidebar-gesture",oldGesture).putBoolean("smart-sidebar-search",oldSearch)
                     .putBoolean("smart-sidebar-autoclose",oldClose).commit();
             if("null".equals(previous)||previous.isEmpty())shell("settings delete secure enabled_accessibility_services");

@@ -88,9 +88,9 @@ final class LiveWindowInput implements AutoCloseable {
                     String data=Base64.encodeToString(parcel.marshall(),Base64.NO_WRAP);
                     pipe.input().write((data+"\n").getBytes(StandardCharsets.UTF_8));pipe.input().flush();
                 }finally{parcel.recycle();}
-                if(p.action==MotionEvent.ACTION_UP||p.action==MotionEvent.ACTION_CANCEL){
-                    cancelIdle();idleClose=WORKER.schedule(LiveWindowInput::end,WARM_MILLIS,TimeUnit.MILLISECONDS);
-                }
+                cancelIdle();
+                long timeout=p.action==MotionEvent.ACTION_UP||p.action==MotionEvent.ACTION_CANCEL?WARM_MILLIS:10000L;
+                idleClose=WORKER.schedule(LiveWindowInput::end,timeout,TimeUnit.MILLISECONDS);
             }catch(Exception unavailable){if(owner==this)end();}
             finally{p.recycle();}
         }
