@@ -148,6 +148,13 @@ public final class FreeformOverlayService extends Service {
         }
     }
 
+    /** Balance a successfully prepared launch when its exact frozen target cannot be enabled. */
+    public static void cancelPreparedOpen(){
+        PENDING_OPEN.decrementAndGet();
+        FreeformOverlayService service=active.get();
+        if(service!=null)service.main.post(service::requestRefresh);
+    }
+
     /** Called by the existing app-launch worker; no repeated start on verification failure. */
     static boolean floatExact(Context c,NativeTaskClient.Task t){
         if(!prepare(c))return false;

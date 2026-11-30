@@ -349,6 +349,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
         }
         synchronized(FREEFORM_PENDING){if(!FREEFORM_PENDING.add(pojo.getHistoryId()))return;}
         freeformPending = true;
+        // Acquire the managed service while the explicit launch surface is still visible,
+        // before a frozen app's asynchronous enable or the sidebar's automatic dismissal.
+        boolean prepared=managed&&Build.VERSION.SDK_INT>=35;
+        if(prepared&&!fr.neamar.kiss.freeform.FreeformOverlayService.prepare(context)){
+            finishFreeformRequest();
+            Toast.makeText(context,R.string.freeform_control_failed,Toast.LENGTH_LONG).show();
+            return;
+        }
         // Close only the launcher's own search keyboard, never an external application's IME.
         if(context instanceof fr.neamar.kiss.MainActivity)
             ((fr.neamar.kiss.MainActivity)context).hideKeyboard();
@@ -356,7 +364,9 @@ public class AppResult extends ResultWithTags<AppPojo> {
             AppLaunchUtils.ensurePackageEnabledAsync(context, pojo.packageName, getClassName(),
                     true, explicitSidebar, enabled -> {
                         if (!enabled) {
+                            if(prepared)fr.neamar.kiss.freeform.FreeformOverlayService.cancelPreparedOpen();
                             finishFreeformRequest();
+                            android.util.Log.w("SmartSidebarLaunch","Enable failed for "+pojo.packageName);
                             Toast.makeText(context, R.string.freeform_failed, Toast.LENGTH_LONG).show();
                             return;
                         }
@@ -374,13 +384,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
     private void startFreeformOnWorker(Context context, @Nullable View view, boolean wasFrozen, boolean managed,
             boolean remember,@Nullable fr.neamar.kiss.searcher.QueryInterface owner,boolean sidebar) {
-        if (managed && Build.VERSION.SDK_INT >= 35
-                && !fr.neamar.kiss.freeform.FreeformOverlayService.prepare(context)) {
-            finishFreeformRequest();
-            if (wasFrozen) AppLaunchUtils.refreshLauncherAfterEnable(context, pojo.packageName);
-            Toast.makeText(context, R.string.freeform_control_failed, Toast.LENGTH_LONG).show();
-            return;
-        }
+        // Managed preparation was already acquired at the original user tap.
         Context appContext = context.getApplicationContext();
         ComponentName component = getClassName();
         int userId = android.os.Process.myUid() / 100000;

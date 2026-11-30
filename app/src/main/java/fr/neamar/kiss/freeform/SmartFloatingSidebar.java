@@ -190,8 +190,8 @@ final class SmartFloatingSidebar {
             AppPojo selected=adapter.getItem(position);if(selected==null)return;
             Pojo canonical=KissApplication.getApplication(context).getDataHandler().getPojo(selected.getHistoryId());
             AppResult result=(AppResult)Result.fromPojo(null,canonical instanceof AppPojo?canonical:selected);
-            if(prefs.getBoolean("smart-sidebar-autoclose",true))close();
             result.launchFromSidebar(context);
+            if(prefs.getBoolean("smart-sidebar-autoclose",true))close();
         });
         Rect bounds=wm.getCurrentWindowMetrics().getBounds();
         WindowManager.LayoutParams p=params(Math.min(dp(300),bounds.width()*3/4),Math.min(dp(520),bounds.height()*2/3),true,"Smart S floating app sidebar");

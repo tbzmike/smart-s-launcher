@@ -592,12 +592,24 @@ public final class FreeformRealGesture207Test {
         // production-generated command through actual shell root, with real exit status.
         fr.neamar.kiss.RootCommandTestTransport.install(command->{
             try{
-                String script=command+"\ncode=$?; printf '\\nSMART_ROOT_EXIT=%s\\n' \"$code\"";
-                String result=shell("su 0 sh -c '"+script.replace("'","'\\''")+"'");
+                // UiAutomation command strings are not a portable shell quoting API.
+                // Feed the real production command verbatim to the emulator root shell.
+                ParcelFileDescriptor[] pipes=ui.executeShellCommandRw("su 0 sh");
+                String script=command+"\ncode=$?; printf '\\nSMART_ROOT_EXIT=%s\\n' \"$code\"; exit \"$code\"\n";
+                try(java.io.OutputStream input=new ParcelFileDescriptor.AutoCloseOutputStream(pipes[1])){
+                    input.write(script.getBytes(StandardCharsets.UTF_8));input.flush();
+                }
+                String result;
+                try(InputStream output=new ParcelFileDescriptor.AutoCloseInputStream(pipes[0])){
+                    result=new String(output.readAllBytes(),StandardCharsets.UTF_8);
+                }
                 int marker=result.lastIndexOf("SMART_ROOT_EXIT=");
-                if(marker<0||!result.substring(marker).trim().equals("SMART_ROOT_EXIT=0"))return null;
+                if(marker<0||!result.substring(marker).trim().equals("SMART_ROOT_EXIT=0")){
+                    android.util.Log.w("SmartRootFixture","Root command failed: "+command+" => "+result);
+                    return null;
+                }
                 return result.substring(0,marker);
-            }catch(IOException failure){return null;}
+            }catch(IOException failure){android.util.Log.w("SmartRootFixture","Root transport failed",failure);return null;}
         });
         try{
             shell("am start -W -n "+app.getPackageName()+"/fr.neamar.kiss.MainActivity");
