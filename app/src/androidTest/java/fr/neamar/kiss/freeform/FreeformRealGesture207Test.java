@@ -530,7 +530,7 @@ public final class FreeformRealGesture207Test {
         do{
             instrumentation.runOnMainSync(()->{
                 try{
-                    Object sidebar=fieldValue(SmartFloatingSidebar.class,"instance");if(sidebar==null)return;
+                    Object sidebar=SmartFloatingSidebar.current();if(sidebar==null)return;
                     android.view.View panel=(android.view.View)fieldValue(sidebar,"panel");if(panel==null)return;
                     android.widget.EditText search=child(panel,android.widget.EditText.class);
                     android.widget.ListView list=child(panel,android.widget.ListView.class);

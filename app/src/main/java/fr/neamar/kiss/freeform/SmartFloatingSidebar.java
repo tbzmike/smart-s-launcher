@@ -37,12 +37,15 @@ import java.util.*;
   * holds rows; the existing provider pool provides the indexed snapshot on demand. */
 @RequiresApi(35)
 public final class SmartFloatingSidebar {
-    private static SmartFloatingSidebar instance;
+    private static java.lang.ref.WeakReference<SmartFloatingSidebar> current = new java.lang.ref.WeakReference<>(null);
+
+    static SmartFloatingSidebar current() { return current.get(); }
 
     public static void install(Context app) {
-        if (instance != null) return;
+        if (current() != null) return;
         Context window = FreeformOverlayService.overlayContext(app);
-        instance = new SmartFloatingSidebar(window, window.getSystemService(WindowManager.class));
+        SmartFloatingSidebar sidebar = new SmartFloatingSidebar(window, window.getSystemService(WindowManager.class));
+        current = new java.lang.ref.WeakReference<>(sidebar);
         android.content.IntentFilter filter = new android.content.IntentFilter();
         filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
         filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
@@ -50,19 +53,21 @@ public final class SmartFloatingSidebar {
         filter.addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED);
         app.registerReceiver(new android.content.BroadcastReceiver() {
             @Override public void onReceive(Context c, android.content.Intent event) {
-                if (android.content.Intent.ACTION_CONFIGURATION_CHANGED.equals(event.getAction())) instance.relayout();
-                else refreshHandle();
+                if (android.content.Intent.ACTION_CONFIGURATION_CHANGED.equals(event.getAction())) sidebar.relayout();
+                else sidebar.sync();
             }
         }, filter, Context.RECEIVER_NOT_EXPORTED);
         refreshHandle();
     }
 
     public static void setSettingsVisible(boolean visible) {
-        if (instance != null) instance.settingsVisible(visible);
+        SmartFloatingSidebar sidebar = current();
+        if (sidebar != null) sidebar.settingsVisible(visible);
     }
 
     static void refreshHandle() {
-        if (instance != null) instance.sync();
+        SmartFloatingSidebar sidebar = current();
+        if (sidebar != null) sidebar.sync();
     }
 
     private void requestRunningTasks() {
