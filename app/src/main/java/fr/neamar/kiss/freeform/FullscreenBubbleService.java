@@ -176,6 +176,11 @@ public final class FullscreenBubbleService extends AccessibilityService {
                 ||event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
         String pkg = event.getPackageName().toString();
         if(sidebar!=null)sidebar.sync();
+        // Home is also reported by the existing accessibility observer on ROMs
+        // which bring the launcher to front without redelivering its HOME intent.
+        if(pkg.equals(getPackageName())&&fr.neamar.kiss.MainActivity.class.getName().contentEquals(
+                event.getClassName()==null?"":event.getClassName()))
+            FreeformOverlayService.onHomeWindowObserved();
         if (pkg.equals(lastPackage)) return;
         lastPackage = pkg;
         phoneForeground=pkg;

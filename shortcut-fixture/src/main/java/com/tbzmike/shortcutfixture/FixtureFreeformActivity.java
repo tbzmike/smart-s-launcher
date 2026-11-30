@@ -60,6 +60,15 @@ public final class FixtureFreeformActivity extends Activity {
             layout.setFocusableInTouchMode(true);
             layout.addView(editor,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.TOP));
             layout.requestFocus();
+            editor.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+                if(!editor.isShown()||editor.getWidth()<=0||editor.getHeight()<=0)return;
+                int[] xy=new int[2];editor.getLocationOnScreen(xy);
+                String geometry=getTaskId()+" "+getDisplay().getDisplayId()+" "+xy[0]+" "+xy[1]+" "
+                        +(xy[0]+editor.getWidth())+" "+(xy[1]+editor.getHeight());
+                if(!geometry.equals(editor.getTag())){
+                    editor.setTag(geometry);android.util.Log.i("SmartImeFixture","editor "+geometry);
+                }
+            });
             editor.addTextChangedListener(new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){

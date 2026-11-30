@@ -1159,8 +1159,11 @@ public final class FreeformRealGesture207Test {
             // Regression: a session registered in icon mode before the preference
             // change must not silently continue minimizing to an icon.
             FreeformMinimizeStyle.set(app,false);
-            scenario.onActivity(activity->assertTrue(FreeformOverlayService.prepare(activity)));
-            shell("am start -W --windowingMode 5 -n "+COMPONENT);
+            // Real Home can recreate the original ActivityScenario's activity.
+            // Reacquire the currently resumed Home, not the destroyed test handle.
+            try(ActivityScenario<MainActivity> currentHome=ActivityScenario.launch(MainActivity.class)){
+                currentHome.onActivity(activity->assertTrue(FreeformOverlayService.prepare(activity)));
+                shell("am start -W --windowingMode 5 -n "+COMPONENT);
             id=task(await("new native task before style change",d->task(d)!=null)).getInt("id");
             assertEquals(FreeformOverlayService.OPEN_VERIFIED,FreeformOverlayService.openManaged(app,ComponentName.unflattenFromString(COMPONENT)));
             Rect nativeTitle=decoration(await("native window before changing style",this::attached),"title");
@@ -1179,6 +1182,7 @@ public final class FreeformRealGesture207Test {
             livePixels("live-existing-restored.png",liveTexture(convertedExpanded,false,convertedSize));
             tap(convertedExpanded.right-dp(19),convertedExpanded.top+dp(20));
             await("converted task closes",d->task(d)==null);
+            }
         }finally{
             try{shell("am force-stop "+PKG);}catch(IOException ignored){}
             app.stopService(new android.content.Intent(app,FreeformOverlayService.class));
@@ -1225,7 +1229,17 @@ public final class FreeformRealGesture207Test {
                 }
                 if(editor==null)SystemClock.sleep(100);
             }while(editor==null&&SystemClock.elapsedRealtime()<editorEnd);
+            // Some emulator accessibility caches omit an EditText after display
+            // reparent. Use the actual fixture's laid-out editor coordinates,
+            // not a guessed position, and still require real IME/text delivery.
+            if(editor==null){
+                String log=shell("logcat -d -s SmartImeFixture:I");
+                java.util.regex.Matcher m=java.util.regex.Pattern.compile("editor "+id+" 0 (\\d+) (\\d+) (\\d+) (\\d+)").matcher(log);
+                while(m.find())editor=new Rect(Integer.parseInt(m.group(1)),Integer.parseInt(m.group(2)),
+                        Integer.parseInt(m.group(3)),Integer.parseInt(m.group(4)));
+            }
             assertNotNull("Real floating application editor is visible",editor);
+            assertTrue("Editor belongs to visible floating frame",Rect.intersects(editor,frame(task(state()))));
             tap(editor.centerX(),editor.centerY());
             boolean keyboard=false;
             long imeEnd=SystemClock.elapsedRealtime()+12000;

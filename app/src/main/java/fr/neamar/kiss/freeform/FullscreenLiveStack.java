@@ -115,7 +115,10 @@ final class FullscreenLiveStack {
             enterTimeout=()->{if(pendingEnter==entering.task.id){
                 pendingEnter=-1;enterTimeout=null;entering.container.setAlpha(1f);flushDeferred();
             }};
-            main.postDelayed(enterTimeout,1200);
+            // Virtual-display producer startup may take more than one frame on
+            // a busy device. Wait only for this one entering card, not a poll.
+            if(entering.hasFrame)onFirstFrame(entering);
+            else main.postDelayed(enterTimeout,3000);
         }
     }
     private boolean motionEnabled(){

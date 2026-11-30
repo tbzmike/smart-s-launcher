@@ -453,14 +453,18 @@ final class FreeformSession {
         for(NativeTaskClient.Task t:snapshot.tasks)if(t.display==0&&t.type==2&&t.visible&&t.focused)return true;
         return false;
     }
-    static synchronized boolean minimizeMaximizedOnHome(Context c,Rect area,Snapshot snapshot){
-        if(!homeFocused(snapshot))return false;
+    static synchronized boolean minimizeMaximizedOnHome(Context c,Rect area,Snapshot snapshot,
+            @Nullable NativeTaskClient.Task explicitTarget){
+        if(explicitTarget==null&&!homeFocused(snapshot))return false;
         boolean changed=false;
         for(NativeTaskClient.Task task:snapshot.tasks){
             Entry entry=snapshot.entries.get(task.id);
-            if(entry==null||entry.minimized||entry.temporarilyHidden||task.display!=0||task.mode!=1||task.focused
-                    ||!entry.component.equals(task.component))continue;
-            changed|=operate(c,task.id,task.component,"homeMinimize",null,area);
+            boolean explicit=explicitTarget!=null&&task.id==explicitTarget.id
+                    &&task.user==explicitTarget.user&&task.component.equals(explicitTarget.component);
+            if(explicitTarget!=null&&!explicit)continue;
+            if(entry==null||entry.minimized||entry.temporarilyHidden||task.display!=0||task.mode!=1
+                    ||(!explicit&&task.focused)||!entry.component.equals(task.component))continue;
+            changed|=operate(c,task.id,task.component,explicit?"explicitHomeMinimize":"homeMinimize",null,area);
         }
         return changed;
     }
@@ -509,11 +513,16 @@ final class FreeformSession {
             NativeTaskClient.Task after=client.restoreObserved(task,popup);
             if(after==null)after=awaitGeometry(client,id,component,5,popup,tolerance(context),false);
             if(after==null||after.id!=id||!component.equals(after.component)||after.display!=0||after.mode!=5||!after.visible)return false;
+            // A task transferred from a virtual display can be visible before
+            // the real display grants input focus. Focus the exact existing task.
+            if(!after.focused&&!client.action("focusPinned",after,null))return false;
             entry.liveWindow=false;entry.minimized=false;
             return save(context,entries);
         }
-        if("homeMinimize".equals(action)){
-            if(!homeFocused(new Snapshot(tasks,entries))||task.display!=0||task.mode!=1||task.focused||entry.minimized)return false;
+        if("homeMinimize".equals(action)||"explicitHomeMinimize".equals(action)){
+            boolean explicit="explicitHomeMinimize".equals(action);
+            if(task.display!=0||task.mode!=1||entry.minimized
+                    ||(!explicit&&(!homeFocused(new Snapshot(tasks,entries))||task.focused)))return false;
             if(FreeformMinimizeStyle.live(context))
                 return startLive(context,client,task,entries,fit(entry.popup,popupArea(context,area),1),true)==OpenResult.VERIFIED;
             boolean oldLive=entry.liveWindow;

@@ -85,11 +85,28 @@ public final class FreeformOverlayService extends Service {
     private final Rect lastDisplayArea=new Rect();
     private boolean visibilityPending=true;
     private static long homeUntil;
+    // Only an explicit Home delivery may authorize parking the last verified
+    // managed fullscreen task even if the ROM keeps that task focused.
+    private NativeTaskClient.Task lastMaximized;
+    private NativeTaskClient.Task homeTarget;
     public static void onHomePressed(Context context){
-        homeUntil=SystemClock.elapsedRealtime()+6000;
+        homeUntil=SystemClock.elapsedRealtime()+10000;
         FreeformOverlayService service=active.get();
-        if(service!=null&&!service.destroyed)service.requestRefresh();
+        if(service!=null&&!service.destroyed){
+            if(service.lastMaximized!=null)service.homeTarget=service.lastMaximized;
+            service.requestRefresh();
+        }
         else if(FreeformSession.hasJournal(context))resumeIfNeeded(context);
+    }
+    static void onHomeWindowObserved(){
+        FreeformOverlayService service=active.get();
+        if(service!=null&&!service.destroyed&&service.lastMaximized!=null
+                &&SystemClock.elapsedRealtime()>=homeUntil){
+            // An observed Home window is not an explicit key event. It must
+            // still satisfy the normal focused-Home gate on the worker.
+            homeUntil=SystemClock.elapsedRealtime()+6000;
+            service.requestRefresh();
+        }
     }
     static void editableFocused(int display,String pkg){
         FreeformOverlayService service=active.get();
@@ -386,6 +403,7 @@ public final class FreeformOverlayService extends Service {
         final boolean hide=TemporaryFloatingVisibility.hidden();
         final long homeRequest=homeUntil;
         final boolean home=SystemClock.elapsedRealtime()<homeRequest;
+        final NativeTaskClient.Task target=home?homeTarget:null;
         visibilityPending=false;
         refreshing = true;
         worker.execute(() -> {
@@ -393,8 +411,8 @@ public final class FreeformOverlayService extends Service {
             try {
                 if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
-                if(home&&snapshot!=null&&FreeformSession.homeFocused(snapshot)){
-                    if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot))
+       	        if(home&&snapshot!=null&&(target!=null||FreeformSession.homeFocused(snapshot))){
+                    if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot,target))
                         snapshot=FreeformSession.snapshot(this,area,false);
                 }
             }
@@ -428,7 +446,14 @@ public final class FreeformOverlayService extends Service {
                     else later(1000);
                     return;
                 }
-                if(home&&homeUntil==homeRequest&&FreeformSession.homeFocused(state))homeUntil=0;
+                if(home&&homeUntil==homeRequest){
+                    FreeformSession.Entry pending=target==null?null:state.entries.get(target.id);
+                    if((target!=null&&(pending==null||pending.minimized))
+                            ||(target==null&&FreeformSession.homeFocused(state))){
+                        homeUntil=0;homeTarget=null;
+                    }
+                }
+                if(homeUntil<=SystemClock.elapsedRealtime())homeTarget=null;
                 if (screenReady && dragging == 0) render(state);
                 if(visibilityPending){requestRefresh();return;}
                 if(homeUntil>SystemClock.elapsedRealtime()){later(250);return;}
@@ -559,6 +584,12 @@ public final class FreeformOverlayService extends Service {
         catch (RuntimeException unavailable) { return; }
         if (area.isEmpty()) return;
         syncMiniatures(state,area);
+        lastMaximized=null;
+        for(NativeTaskClient.Task t:state.tasks){
+            FreeformSession.Entry entry=state.entries.get(t.id);
+            if(entry!=null&&entry.component.equals(t.component)&&!entry.minimized
+                    &&t.display==0&&t.mode==1&&t.focused&&t.visible){lastMaximized=t;break;}
+        }
         StringBuilder key = new StringBuilder(area.toString());
         int freeformCount = 0;
         for (NativeTaskClient.Task task : state.tasks) if (task.display == 0 && task.mode == 5 && task.visible) freeformCount++;
