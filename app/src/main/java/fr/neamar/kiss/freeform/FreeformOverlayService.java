@@ -110,6 +110,12 @@ public final class FreeformOverlayService extends Service {
             service.requestRefresh();
         }
     }
+    static void nativeWindowFocusChanged() {
+        FreeformOverlayService service = active.get();
+        if (service != null && service.hasOverlappingNativeWindows && !service.busy && service.dragging == 0)
+            service.requestRefresh();
+    }
+
     static void editableFocused(int display,String pkg){
         FreeformOverlayService service=active.get();
         if(service==null||service.destroyed||service.busy||service.stopping||!LiveWindowInput.recentInput())return;
@@ -470,7 +476,7 @@ public final class FreeformOverlayService extends Service {
                     FreeformSession.Entry entry = state.entries.get(task.id);
                     if (entry != null && !entry.minimized && task.visible) { visible = true; break; }
                 }
-                later(visible ? 1800 : 8000);
+                later(hasOverlappingNativeWindows ? 650 : visible ? 1800 : 8000);
             });
         });
     }
@@ -521,6 +527,7 @@ public final class FreeformOverlayService extends Service {
         }
         overlays.removeIf(view -> miniatures.values().stream().noneMatch(mini -> mini.view == view));
         decorations.clear();
+        hasOverlappingNativeWindows = false;
         overlayOrigins.keySet().retainAll(overlays);
         if (activeGesture != null) activeGesture.cancel();
         signature = "";
@@ -585,6 +592,7 @@ public final class FreeformOverlayService extends Service {
         return button;
     }
 
+    private boolean hasOverlappingNativeWindows;
     private int failedSnapshots;
     private final java.util.List<Occluder> occluders = new ArrayList<>();
 
@@ -642,6 +650,10 @@ public final class FreeformOverlayService extends Service {
             FreeformSession.Entry owner = state.entries.get(t.id);
             Rect caption = owner != null && !owner.minimized && owner.component.equals(t.component)
                     ? FreeformGeometry.caption(frame, area, dp(40)) : new Rect();
+            for (Occluder previous : occluders) {
+                if (Rect.intersects(previous.frame, frame) || Rect.intersects(previous.caption, frame)
+                        || Rect.intersects(previous.frame, caption)) hasOverlappingNativeWindows = true;
+            }
             occluders.add(new Occluder(i, t.focused, frame, caption));
         }
         boolean ok = true;
@@ -717,7 +729,7 @@ public final class FreeformOverlayService extends Service {
             if(size==null)continue;
             wanted.add(task.id);
             LiveMiniWindow mini=miniatures.get(task.id);
-            if(mini!=null && (mini.task.display!=task.display || !mini.task.component.equals(task.component))){
+            if(mini!=null && (mini.view.getParent()==null || mini.task.display!=task.display || !mini.task.component.equals(task.component))){
                 removeMiniature(task.id);mini=null;
             }
             if(mini==null){
@@ -817,9 +829,36 @@ public final class FreeformOverlayService extends Service {
                 // An unrelated task operation must not swallow a gesture already in flight.
                 if(busy&&e.getActionMasked()==MotionEvent.ACTION_DOWN)return true;
                 if(miniature)return miniatureGesture.onTouch(v,e);
-                input.offer(e,texture.getWidth(),texture.getHeight());return true;
+                input.offer(e,texture.getWidth(),texture.getHeight());
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) main.post(this::bringForward);
+                return true;
             });
         }
+        void bringForward() {
+            if (dead || miniature || stopping || !view.isAttachedToWindow()) return;
+            LiveMiniWindow front = null;
+            for (LiveMiniWindow window : miniatures.values()) {
+                if (!window.miniature && window.view.isAttachedToWindow()) front = window;
+            }
+            if (front == this) return;
+            // Android assigns overlay order on attach. The task and its display lease stay alive.
+            try {
+                wm.removeViewImmediate(view);
+            } catch (RuntimeException unavailable) {
+                return;
+            }
+            overlays.remove(view);
+            overlayOrigins.remove(view);
+            if (add(view, lp)) {
+                TemporaryFloatingVisibility.mark(view, false, TemporaryFloatingVisibility.taskKey(task));
+                miniatures.remove(task.id);
+                miniatures.put(task.id, this);
+                alignAfterLayout(view, lp, new Rect(bounds));
+            } else {
+                requestRefresh();
+            }
+        }
+
         private final View.OnTouchListener miniTouch=localGesture(false,true);
         void update(FreeformSession.Entry entry,Rect area){
             if(dead)return;
@@ -877,7 +916,7 @@ public final class FreeformOverlayService extends Service {
                                 if(!moved&&tapRestore){v.performClick();}
                                 else if(moved&&miniature)moveBubble(task,bounds.left,bounds.top);
                                 else if(moved)operate(task,"resize",new Rect(bounds.left,bounds.top+dp(36),bounds.right,bounds.bottom));
-                                else requestRefresh();
+                                else bringForward();
                             }
                             return true;
                         case MotionEvent.ACTION_CANCEL:

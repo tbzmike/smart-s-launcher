@@ -795,6 +795,9 @@
         app:summary="Remember floating launches and open apps from any screen">
         <SwitchPreference app:key="smart-launch-memory-enabled" app:defaultValue="true"
             app:title="Remember floating launch method from search and history" app:summary="A verified floating launch pins that exact app entry until cleared. Sidebar launches always remember floating mode."/>
+        <Preference app:key="smart-launch-clear-all-floating"
+            app:title="@string/menu_clear_all_floating_pins"
+            app:summary="Open history apps in fullscreen until you save a floating launch again." />
         <SwitchPreference app:key="smart-sidebar-enabled" app:defaultValue="false"
             app:title="Enable system-wide app sidebar" app:summary="Uses root and display-over-other-apps permission. Works with fullscreen app bubbles turned off."/>
         <Preference app:key="smart-sidebar-overlay-access" app:title="Grant floating window overlay permission" />

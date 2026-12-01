@@ -713,7 +713,7 @@ final class FreeformSession {
             entry.popup.set(after.bounds);
             if(!save(context,entries))return false;rememberPopup(context,entry);return true;
         }
-        return "focus".equals(action) && !entry.minimized && client.action("focus", task, null);
+        return "focus".equals(action) && !entry.minimized && client.action("focusPinned", task, null);
     }
 
     static synchronized boolean moveBubble(Context context, int id, String component, int x, int y) {

@@ -60,6 +60,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
         FROZEN_ICON_FILTER = new ColorMatrixColorFilter(matrix);
     }
 
+    private static final String FLOATING_PIN = " 📌";
+
     private volatile Drawable icon = null;
     private boolean launchSucceeded = true;
     private boolean launchPending;
@@ -76,8 +78,9 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
         TextView appName = view.findViewById(R.id.item_app_name);
         displayHighlighted(pojo.normalizedName, pojo.getName(), fuzzyScore, appName, context);
+        appName.setTag(R.id.floating_launch_pin_binding, pojo.getHistoryId());
         if (fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId()))
-            appName.append(" 📌");
+            appName.append(FLOATING_PIN);
 
         TextView tagsView = view.findViewById(R.id.item_app_tag);
         displayTags(context, fuzzyScore, tagsView);
@@ -210,6 +213,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             adapter.add(new ListPopup.Item(context, R.string.menu_app_freeform));
             if (fr.neamar.kiss.freeform.SmartLaunchMemory.pinned(context,pojo.getHistoryId()))
                 adapter.add(new ListPopup.Item(context, R.string.menu_clear_launch_method));
+            adapter.add(new ListPopup.Item(context, R.string.menu_clear_all_floating_pins));
         }
         adapter.add(new ListPopup.Item(context, R.string.menu_app_usage_history));
         adapter.add(new ListPopup.Item(context, R.string.menu_exclude));
@@ -245,6 +249,11 @@ public class AppResult extends ResultWithTags<AppPojo> {
         }
         if (stringId == R.string.menu_clear_launch_method) {
             clearLaunchMethod(context,parentView);
+            parent.notifyDataSetChanged();
+            return true;
+        }
+        if (stringId == R.string.menu_clear_all_floating_pins) {
+            fr.neamar.kiss.freeform.SmartLaunchMemory.clearAll(context);
             parent.notifyDataSetChanged();
             return true;
         }
@@ -294,11 +303,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
     private void clearLaunchMethod(Context context,@Nullable View view){
         fr.neamar.kiss.freeform.SmartLaunchMemory.clear(context,pojo.getHistoryId());
-        if(view!=null){
-            TextView title=view.findViewById(R.id.item_app_name);
-            if(title!=null && title.getText().toString().equals(pojo.getName()+" 📌"))
-                title.setText(title.getText().subSequence(0,title.length()-" 📌".length()));
+        if (view != null) {
+            TextView title = view.findViewById(R.id.item_app_name);
+            if (title != null && pojo.getHistoryId().equals(title.getTag(R.id.floating_launch_pin_binding))
+                    && title.getText().toString().endsWith(FLOATING_PIN)) {
+                title.setText(title.getText().subSequence(0, title.length() - FLOATING_PIN.length()));
+            }
         }
+        fr.neamar.kiss.freeform.SmartLaunchMemory.notifyPinsChanged(context);
     }
 
     boolean launchRemembered(Context context,View view,@Nullable fr.neamar.kiss.searcher.QueryInterface owner){
@@ -419,7 +431,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
                         else fr.neamar.kiss.freeform.SmartLaunchMemory.remember(context,pojo.getHistoryId());
                         if(view!=null && fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId())){
                             TextView title=view.findViewById(R.id.item_app_name);
-                            if(title!=null && title.getText().toString().equals(pojo.getName()))title.append(" 📌");
+                            if(title!=null && title.getText().toString().equals(pojo.getName()))title.append(FLOATING_PIN);
                         }
                     }
                     recordLaunch(context, owner);

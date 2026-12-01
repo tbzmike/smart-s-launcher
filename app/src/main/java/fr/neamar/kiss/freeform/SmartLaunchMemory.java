@@ -35,4 +35,18 @@ public final class SmartLaunchMemory {
         if (valid(id)) PreferenceManager.getDefaultSharedPreferences(context).edit()
                 .remove(PREFIX+id).remove(SIDEBAR_PREFIX+id).apply();
     }
+    public static void clearAll(Context context) {
+        android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        for (String key : prefs.getAll().keySet()) {
+            if (key.startsWith(PREFIX) || key.startsWith(SIDEBAR_PREFIX)) editor.remove(key);
+        }
+        editor.apply();
+        notifyPinsChanged(context);
+    }
+
+    public static void notifyPinsChanged(Context context) {
+        context.sendBroadcast(new android.content.Intent(fr.neamar.kiss.MainActivity.FLOATING_PINS_CHANGED)
+                .setPackage(context.getPackageName()));
+    }
 }

@@ -372,4 +372,6 @@
     <string name="freeform_back">Back in this window</string>
     <string name="fullscreen_bubbles">Fullscreen app bubbles</string>
     <string name="fullscreen_switch_description">Shared permission for Smart S floating sidebar and optional fullscreen bubbles. The features have separate switches in Smart S. Requires root mode.</string>
+    <string name="menu_clear_all_floating_pins">Clear all floating pins</string>
+    <string name="floating_pins_cleared">Floating pins cleared</string>
 </resources>

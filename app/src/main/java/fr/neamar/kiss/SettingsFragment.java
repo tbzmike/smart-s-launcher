@@ -96,6 +96,13 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
                     Uri.parse("package:"+requireContext().getPackageName())));
             return true;
         });
+        Preference clearPins = findPreference("smart-launch-clear-all-floating");
+        if (clearPins != null) clearPins.setOnPreferenceClickListener(pref -> {
+            fr.neamar.kiss.freeform.SmartLaunchMemory.clearAll(requireContext());
+            android.widget.Toast.makeText(requireContext(), R.string.floating_pins_cleared,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return true;
+        });
         addPixelLauncherCleanupPreference(rootKey);
         addAppUpdatePreferences(rootKey);
         addAutoDataPreferences(rootKey);

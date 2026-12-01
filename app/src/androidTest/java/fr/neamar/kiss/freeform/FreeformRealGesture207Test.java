@@ -504,6 +504,12 @@ public final class FreeformRealGesture207Test {
             prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,true).commit();
             assertTrue(SmartLaunchMemory.shouldFloat(app,a));
             SmartLaunchMemory.clear(app,a);assertFalse(SmartLaunchMemory.shouldFloat(app,a));
+            SmartLaunchMemory.remember(app,a);
+            SmartLaunchMemory.rememberSidebar(app,b);
+            SmartLaunchMemory.clearAll(app);
+            assertFalse("Bulk clear removes the history pin",SmartLaunchMemory.pinned(app,a));
+            assertFalse("Bulk clear removes the sidebar pin",SmartLaunchMemory.pinned(app,b));
+            assertTrue("Bulk clear preserves launch memory settings",SmartLaunchMemory.enabled(app));
         }finally{
             SmartLaunchMemory.clear(app,a);SmartLaunchMemory.clear(app,b);
             prefs.edit().putBoolean(SmartLaunchMemory.ENABLED,original).commit();

@@ -157,6 +157,7 @@ public final class FullscreenBubbleService extends AccessibilityService {
         // the phone. API 33+ supplies the originating display on the event.
         if(event.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY
                 ||event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+        FreeformOverlayService.nativeWindowFocusChanged();
         String pkg = event.getPackageName().toString();
         // Home is also reported by the existing accessibility observer on ROMs
         // which bring the launcher to front without redelivering its HOME intent.
