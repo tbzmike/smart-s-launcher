@@ -1235,6 +1235,36 @@ public final class FreeformRealGesture207Test {
         }
     }
 
+    private void tapKeyboardKey(String label) throws Exception {
+        instrumentation.waitForIdleSync();
+        java.util.concurrent.atomic.AtomicReference<Rect> target = new java.util.concurrent.atomic.AtomicReference<>();
+        instrumentation.runOnMainSync(() -> {
+            try {
+                java.lang.ref.WeakReference<?> ref = (java.lang.ref.WeakReference<?>) fieldValue(FreeformOverlayService.class, "active");
+                java.util.Map<?, ?> windows = (java.util.Map<?, ?>) fieldValue(ref.get(), "miniatures");
+                android.view.ViewGroup keyboard = (android.view.ViewGroup) fieldValue(windows.get(id), "keyboardPanel");
+                for (int i = 0; i < keyboard.getChildCount(); i++) {
+                    android.view.ViewGroup row = (android.view.ViewGroup) keyboard.getChildAt(i);
+                    for (int j = 0; j < row.getChildCount(); j++) {
+                        android.widget.TextView key = (android.widget.TextView) row.getChildAt(j);
+                        if (!label.contentEquals(key.getText())) continue;
+                        Rect rect = new Rect();
+                        if (key.isShown() && key.getWidth() > 0) {
+                            int[] xy = new int[2];
+                            key.getLocationOnScreen(xy);
+                            rect.set(xy[0], xy[1], xy[0] + key.getWidth(), xy[1] + key.getHeight());
+                            target.set(rect);
+                        }
+                    }
+                }
+            } catch (Exception error) {
+                throw new AssertionError(error);
+            }
+        });
+        assertNotNull("Visible live keyboard key " + label, target.get());
+        tap(target.get().centerX(), target.get().centerY());
+    }
+
     @Test public void keyboardAndHorizontalResizeKeepTheSameLiveWindow() throws Exception {
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean oldRoot=prefs.getBoolean("root-mode",false),oldLive=FreeformMinimizeStyle.live(app);
@@ -1263,32 +1293,10 @@ public final class FreeformRealGesture207Test {
             tap(live.right-dp(148),live.top+dp(20));
             await("keyboard leaves original task on the live display",d->task(d)!=null
                     &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
-            boolean keyboard=false;
-            long imeEnd=SystemClock.elapsedRealtime()+12000;
-            do{
-                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
-                    if(window.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD){
-                        Rect rect=new Rect();window.getBoundsInScreen(rect);
-                        if(!rect.isEmpty()){keyboard=true;break;}
-                    }
-                }
-                if(!keyboard)SystemClock.sleep(100);
-            }while(!keyboard&&SystemClock.elapsedRealtime()<imeEnd);
-            if (!keyboard) {
-                File dir = new File(app.getFilesDir(), "freeform207-evidence");
-                assertTrue(dir.isDirectory() || dir.mkdirs());
-                for (String service : new String[]{"input_method", "window", "input"}) {
-                    try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "ime-" + service + ".txt"))) {
-                        out.write(shell("dumpsys " + service));
-                    }
-                }
-                try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "ime-logcat.txt"))) {
-                    out.write(shell("logcat -d -t 3000"));
-                }
-                evidence("ime-editor.png", live, false);
+            for (char character : "keyboard233".toCharArray()) {
+                if (character == '2') tapKeyboardKey("123");
+                tapKeyboardKey(String.valueOf(character));
             }
-            assertTrue("Actual Android input method window is visible",keyboard);
-            shell("input text keyboard233");
             long typedEnd=SystemClock.elapsedRealtime()+5000;
             boolean typed=false;
             do{
@@ -1296,8 +1304,8 @@ public final class FreeformRealGesture207Test {
                 if(!typed)SystemClock.sleep(100);
             }while(!typed&&SystemClock.elapsedRealtime()<typedEnd);
             assertTrue("Text reached the same floating task",typed);
-            shell("input keyevent KEYCODE_BACK");
-            await("task is still live after IME dismissal",d->task(d)!=null
+            tap(live.right-dp(148),live.top+dp(20));
+            await("task is still live after keyboard dismissal",d->task(d)!=null
                     &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
             Rect before = liveOverlay(false);
             int dx = before.right + dp(28) < usable.right ? dp(28) : -dp(28);

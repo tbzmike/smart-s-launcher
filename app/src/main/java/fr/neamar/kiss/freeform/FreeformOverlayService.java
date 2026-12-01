@@ -773,7 +773,8 @@ public final class FreeformOverlayService extends Service {
         final android.widget.FrameLayout content;
         final android.view.TextureView texture;
         final TextView grip;
-        final View keyboardTarget;
+        final LinearLayout keyboardPanel;
+        boolean shifted, symbols;
         final WindowManager.LayoutParams lp;
         final LiveWindowInput input;
         final Rect screen=new Rect(), bounds=new Rect();
@@ -829,39 +830,11 @@ public final class FreeformOverlayService extends Service {
             lp=params(dp(180),dp(300),0,0);
             lp.flags|=WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             lp.setTitle("Smart S live window "+task.id);
-            keyboardTarget = new View(windowContext) {
-                @Override public boolean onCheckIsTextEditor() { return true; }
-
-                @Override public android.view.inputmethod.InputConnection onCreateInputConnection(
-                        android.view.inputmethod.EditorInfo info) {
-                    info.inputType = android.text.InputType.TYPE_CLASS_TEXT;
-                    info.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-                            | android.view.inputmethod.EditorInfo.IME_ACTION_NONE;
-                    return new android.view.inputmethod.BaseInputConnection(this, false) {
-                        @Override public boolean sendKeyEvent(android.view.KeyEvent event) {
-                            return input.offerKey(event);
-                        }
-                    };
-                }
-
-                @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-                    if (!keyboardRequested || event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK)
-                        return super.dispatchKeyEvent(event);
-                    return input.offerKey(event);
-                }
-
-                @Override public void onWindowFocusChanged(boolean focused) {
-                    super.onWindowFocusChanged(focused);
-                    if (focused && keyboardRequested) post(() -> {
-                        android.view.WindowInsetsController controller = getWindowInsetsController();
-                        if (keyboardRequested && controller != null) controller.show(WindowInsets.Type.ime());
-                    });
-                }
-            };
-            keyboardTarget.setFocusableInTouchMode(true);
-            // A non-clickable input target shares the existing overlay, leaving preview taps intact.
-            content.addView(keyboardTarget, 0, new FrameLayout.LayoutParams(1, 1));
+            keyboardPanel = new LinearLayout(windowContext);
+            keyboardPanel.setOrientation(LinearLayout.VERTICAL);
+            keyboardPanel.setBackgroundColor(0xff20252e);
+            keyboardPanel.setVisibility(View.GONE);
+            view.addView(keyboardPanel, new LinearLayout.LayoutParams(-1, -2));
             TextView keyboard=control("⌨",R.string.freeform_keyboard,this::toggleKeyboard);
             bar.addView(keyboard,2,new LinearLayout.LayoutParams(dp(20),dp(36)));
             View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
@@ -895,33 +868,65 @@ public final class FreeformOverlayService extends Service {
 
         private void toggleKeyboard() {
             if (dead || miniature || !view.isAttachedToWindow()) return;
-            if (keyboardRequested && view.getRootWindowInsets() != null
-                    && view.getRootWindowInsets().isVisible(WindowInsets.Type.ime())) {
+            if (keyboardRequested) {
                 closeKeyboard();
                 return;
             }
-            for (LiveMiniWindow other : miniatures.values()) {
-                if (other != this && other.keyboardRequested) other.closeKeyboard();
-            }
+            for (LiveMiniWindow other : miniatures.values()) other.closeKeyboard();
             bringForward();
             keyboardRequested = true;
-            lp.flags &= ~(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
-            TemporaryFloatingVisibility.update(wm, view, lp);
-            keyboardTarget.requestFocus();
-            keyboardTarget.post(() -> {
-                android.view.WindowInsetsController controller = keyboardTarget.getWindowInsetsController();
-                if (keyboardRequested && controller != null) controller.show(WindowInsets.Type.ime());
-            });
+            populateKeyboard();
+            keyboardPanel.setVisibility(View.VISIBLE);
         }
 
         private void closeKeyboard() {
             if (!keyboardRequested) return;
             keyboardRequested = false;
-            android.view.WindowInsetsController controller = keyboardTarget.getWindowInsetsController();
-            if (controller != null) controller.hide(WindowInsets.Type.ime());
-            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
-            if (view.isAttachedToWindow()) TemporaryFloatingVisibility.update(wm, view, lp);
+            keyboardPanel.setVisibility(View.GONE);
+        }
+
+        private void populateKeyboard() {
+            keyboardPanel.removeAllViews();
+            String[] rows = symbols ? new String[]{"1234567890", "@#$%&-+()", ".,!?/:;"} :
+                    new String[]{"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+            for (String row : rows) {
+                LinearLayout keys = keyboardRow();
+                for (int i = 0; i < row.length(); i++) {
+                    char character = shifted ? Character.toUpperCase(row.charAt(i)) : row.charAt(i);
+                    addKey(keys, String.valueOf(character), () -> {
+                        input.offerCharacter(character);
+                        if (shifted) {
+                            shifted = false;
+                            populateKeyboard();
+                        }
+                    });
+                }
+            }
+            LinearLayout actions = keyboardRow();
+            addKey(actions, symbols ? "ABC" : "123", () -> {
+                symbols = !symbols;
+                shifted = false;
+                populateKeyboard();
+            });
+            addKey(actions, "⇧", () -> { shifted = !shifted; populateKeyboard(); });
+            addKey(actions, "Space", () -> input.offerCharacter(' '));
+            addKey(actions, "⌫", () -> input.offerKeyCode(android.view.KeyEvent.KEYCODE_DEL));
+            addKey(actions, "↵", () -> input.offerKeyCode(android.view.KeyEvent.KEYCODE_ENTER));
+        }
+
+        private LinearLayout keyboardRow() {
+            LinearLayout row = new LinearLayout(windowContext);
+            keyboardPanel.addView(row, new LinearLayout.LayoutParams(-1, dp(38)));
+            return row;
+        }
+
+        private void addKey(LinearLayout row, String label, Runnable action) {
+            TextView key = new TextView(windowContext);
+            key.setText(label);
+            key.setGravity(Gravity.CENTER);
+            key.setTextColor(Color.WHITE);
+            key.setOnClickListener(v -> action.run());
+            row.addView(key, new LinearLayout.LayoutParams(0, -1, 1f));
         }
 
         void bringForward() {

@@ -68,11 +68,21 @@ final class LiveWindowInput implements AutoCloseable {
         if(queue.size()>=64){clearQueue();queue.add(new Packet(null,0,0));touching=false;enqueue();return;}
         queue.add(new Packet(MotionEvent.obtainNoHistory(source),w,h));enqueue();
     }
-    synchronized boolean offerKey(android.view.KeyEvent key) {
-        if (closed || queue.size() >= 64 || key.getAction() == android.view.KeyEvent.ACTION_MULTIPLE) return false;
-        queue.add(new Packet(key));
+    void offerCharacter(char character) {
+        android.view.KeyEvent[] keys = android.view.KeyCharacterMap.load(
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[]{character});
+        if (keys != null) offerKeys(keys);
+    }
+
+    void offerKeyCode(int code) {
+        offerKeys(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code),
+                new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code));
+    }
+
+    private synchronized void offerKeys(android.view.KeyEvent... keys) {
+        if (closed || queue.size() + keys.length > 64) return;
+        for (android.view.KeyEvent key : keys) queue.add(new Packet(key));
         enqueue();
-        return true;
     }
     private void clearQueue(){while(!queue.isEmpty())queue.removeFirst().recycle();}
     synchronized void cancel(){
