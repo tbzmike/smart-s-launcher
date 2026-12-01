@@ -1293,8 +1293,26 @@ public final class FreeformRealGesture207Test {
             for (NativeTaskClient.Task row : new NativeTaskClient(app).list(false))
                 if (row.id==id) source=LiveBubbleDisplays.previewSize(row);
             assertNotNull(source);
-            // The fixture editor spans the center of the live preview.
-            tap(live.centerX(), live.centerY()+dp(18));
+            // Wait for the actual editor coordinates on the virtual display and
+            // use the same input mapping as the expanded preview.
+            String editorPattern = "editor " + id + " " + display + " (\\d+) (\\d+) (\\d+) (\\d+)";
+            Rect editor = null;
+            long editorDeadline = SystemClock.elapsedRealtime() + 8000;
+            do {
+                java.util.regex.Matcher geometry = java.util.regex.Pattern.compile(editorPattern)
+                        .matcher(shell("logcat -d -s SmartImeFixture:I"));
+                while (geometry.find()) editor = new Rect(Integer.parseInt(geometry.group(1)),
+                        Integer.parseInt(geometry.group(2)), Integer.parseInt(geometry.group(3)),
+                        Integer.parseInt(geometry.group(4)));
+                if (editor == null) SystemClock.sleep(100);
+            } while (editor == null && SystemClock.elapsedRealtime() < editorDeadline);
+            assertNotNull("The live app editor is laid out", editor);
+            Rect preview = new Rect(live);
+            preview.inset(dp(2), dp(2));
+            preview.top += dp(36);
+            tap(preview.left + preview.width() * editor.centerX() / source.getWidth(),
+                    preview.top + preview.height() * editor.centerY() / source.getHeight());
+            SystemClock.sleep(500);
             tap(live.right-dp(148),live.top+dp(20));
             await("keyboard leaves original task on the live display",d->task(d)!=null
                     &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
@@ -1315,9 +1333,25 @@ public final class FreeformRealGesture207Test {
                     &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
             Rect before = liveOverlay(false);
             int dx = before.right + dp(28) < usable.right ? dp(28) : -dp(28);
-            motion(MotionEvent.ACTION_DOWN, before.right-dp(12), before.bottom-dp(12));
-            motion(MotionEvent.ACTION_MOVE, before.right-dp(12)+dx, before.bottom-dp(12));
-            motion(MotionEvent.ACTION_UP, before.right-dp(12)+dx, before.bottom-dp(12));
+            Rect grip = new Rect();
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    java.lang.ref.WeakReference<?> ref = (java.lang.ref.WeakReference<?>) fieldValue(FreeformOverlayService.class, "active");
+                    java.util.Map<?, ?> windows = (java.util.Map<?, ?>) fieldValue(ref.get(), "miniatures");
+                    android.view.View view = (android.view.View) fieldValue(windows.get(id), "grip");
+                    int[] xy = new int[2];
+                    view.getLocationOnScreen(xy);
+                    grip.set(xy[0], xy[1], xy[0] + view.getWidth(), xy[1] + view.getHeight());
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            });
+            assertFalse("Live resize handle is laid out", grip.isEmpty());
+            motion(MotionEvent.ACTION_DOWN, grip.centerX(), grip.centerY());
+            SystemClock.sleep(80);
+            motion(MotionEvent.ACTION_MOVE, grip.centerX()+dx, grip.centerY());
+            SystemClock.sleep(120);
+            motion(MotionEvent.ACTION_UP, grip.centerX()+dx, grip.centerY());
             long end = SystemClock.elapsedRealtime() + 5000;
             Rect after = before;
             while (after.width() == before.width() && SystemClock.elapsedRealtime() < end) {
