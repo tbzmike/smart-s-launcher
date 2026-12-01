@@ -385,6 +385,22 @@ public final class NativeTaskBridge {
                 // transaction as the return to the real display.
                 if(args.length>8&&"1".equals(args[8]))
                     FullscreenConfigRetention.write(txClass,tokenClass,tx,token,0,0,0);
+                if ("switchFullscreen".equals(action)) {
+                    // The miniature already owns the visible expansion. Move the exact
+                    // existing fullscreen task without launching it with TRANSIT_TO_FRONT.
+                    atm.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,id,0);
+                    Object returned = exactTask(atm,service,id,component,user);
+                    if (returned == null) throw new IllegalStateException("Restored task disappeared");
+                    Object direct = newFullscreenTransaction(returned,id,0);
+                    if (args.length > 8 && "1".equals(args[8])) {
+                        Object returnedToken = returned.getClass().getField("token").get(returned);
+                        FullscreenConfigRetention.write(txClass,tokenClass,direct,returnedToken,0,0,0);
+                    }
+                    organizerApply(atm,service,txClass,direct);
+                    JSONObject visible = awaitFullscreenTask(atm,service,id,component,user,0,2500);
+                    emit(new JSONObject().put("ok",visible!=null).put("task",visible));
+                    return;
+                }
                 android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
                 options.setLaunchDisplayId(0);
                 android.app.ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class)
