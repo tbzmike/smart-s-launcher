@@ -60,7 +60,6 @@ final class FreeformSession {
     static final class Snapshot {
         final List<NativeTaskClient.Task> tasks;
         final Map<Integer, Entry> entries;
-        int imeTop = -1;
         Snapshot(List<NativeTaskClient.Task> tasks, Map<Integer, Entry> entries) {
             this.tasks = tasks; this.entries = entries;
         }
@@ -445,9 +444,7 @@ final class FreeformSession {
             }
         }
         if (changed && !save(context, entries)) return null;
-        Snapshot snapshot = new Snapshot(tasks, entries);
-        snapshot.imeTop = client.imeTop;
-        return snapshot;
+        return new Snapshot(tasks, entries);
     }
 
     static boolean homeFocused(Snapshot snapshot){
@@ -508,18 +505,6 @@ final class FreeformSession {
         if (tasks == null) return false;
         NativeTaskClient.Task task = exact(tasks, entry);
         if (task == null) { entries.remove(id); save(context, entries); return false; }
-        if("nativeInput".equals(action)){
-            if(!entry.liveWindow||entry.minimized||task.display<=0)return false;
-            Rect popup=fit(entry.popup,popupArea(context,area),1);
-            NativeTaskClient.Task after=client.restoreObserved(task,popup);
-            if(after==null)after=awaitGeometry(client,id,component,5,popup,tolerance(context),false);
-            if(after==null||after.id!=id||!component.equals(after.component)||after.display!=0||after.mode!=5||!after.visible)return false;
-            // A task transferred from a virtual display can be visible before
-            // the real display grants input focus. Focus the exact existing task.
-            entry.liveWindow=false;entry.minimized=false;
-            if (!save(context,entries)) return false;
-            return after.focused || client.action("focusPinned",after,null);
-        }
         if("homeMinimize".equals(action)||"explicitHomeMinimize".equals(action)){
             boolean explicit="explicitHomeMinimize".equals(action);
             if(task.display!=0||task.mode!=1||entry.minimized

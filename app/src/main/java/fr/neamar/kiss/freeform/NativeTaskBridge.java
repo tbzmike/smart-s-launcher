@@ -76,6 +76,24 @@ public final class NativeTaskBridge {
                 String line;
                 while((line=reader.readLine())!=null && !line.equals("end")){
                     if(line.length()>65536)break;
+                    if (line.startsWith("key ")) {
+                        String[] fields = line.split(" ");
+                        if (fields.length != 5 || last != null || !liveDisplay(display, id)) break;
+                        Object selected = exactTask(atm, service, id, args[3], user);
+                        if (selected == null || selected.getClass().getField("displayId").getInt(selected) != display) break;
+                        android.content.pm.ActivityInfo info = (android.content.pm.ActivityInfo)
+                                selected.getClass().getField("topActivityInfo").get(selected);
+                        if (info == null || info.applicationInfo == null) break;
+                        int action = Integer.parseInt(fields[1]), code = Integer.parseInt(fields[2]);
+                        if (action != android.view.KeyEvent.ACTION_DOWN && action != android.view.KeyEvent.ACTION_UP) break;
+                        long now = android.os.SystemClock.uptimeMillis();
+                        android.view.KeyEvent key = new android.view.KeyEvent(now, now, action, code,
+                                Integer.parseInt(fields[4]), Integer.parseInt(fields[3]),
+                                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD);
+                        setDisplay.invoke(key, display);
+                        inject.invoke(input, key, 0, info.applicationInfo.uid);
+                        continue;
+                    }
                     byte[] bytes=android.util.Base64.decode(line,android.util.Base64.NO_WRAP);
                     android.os.Parcel parcel=android.os.Parcel.obtain();
                     android.view.MotionEvent event=null;
@@ -172,7 +190,7 @@ public final class NativeTaskBridge {
                 layered.sort(java.util.Comparator.comparingInt(row -> row.optInt("layerOrder")));
                 for (int i = 0; i < layered.size(); i++) layered.get(i).put("layerOrder", i);
                 if ("frames".equals(action)) {
-                    emit(new JSONObject().put("ok", true).put("tasks", rows).put("imeTop", imeTop(windows)));
+                    emit(new JSONObject().put("ok", true).put("tasks", rows));
                     return;
                 }
                 JSONArray decorations = decorationFrames(windows);
@@ -888,24 +906,6 @@ public final class NativeTaskBridge {
                 info.put("layerOrder", layer);
                 return;
             }
-        }
-    }
-
-    private static int imeTop(List<?> windows) {
-        if (windows == null) return -1;
-        try {
-            for (Object window : windows) {
-                Class<?> type = window.getClass();
-                if (type.getField("displayId").getInt(window) != 0
-                        || !type.getField("isVisible").getBoolean(window)) continue;
-                String name = (String) type.getField("name").get(window);
-                if (!"InputMethod".equals(name)) continue;
-                Rect bounds = (Rect) type.getField("bounds").get(window);
-                if (bounds != null && !bounds.isEmpty()) return bounds.top;
-            }
-            return 0;
-        } catch (ReflectiveOperationException unavailable) {
-            return -1;
         }
     }
 

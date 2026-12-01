@@ -37,8 +37,15 @@ final class LiveWindowInput implements AutoCloseable {
     private boolean scheduled,closed,touching;
     private static final class Packet {
         final MotionEvent event;final int w,h,action;
+        final android.view.KeyEvent key;
         Packet(MotionEvent event,int w,int h){
-            this.event=event;this.w=w;this.h=h;action=event==null?-1:event.getActionMasked();
+            this.event=event;key=null;this.w=w;this.h=h;action=event==null?-1:event.getActionMasked();
+        }
+        Packet(android.view.KeyEvent key) {
+            this.key = new android.view.KeyEvent(key);
+            event = null;
+            w = h = 0;
+            action = -2;
         }
         void recycle(){if(event!=null)event.recycle();}
     }
@@ -61,6 +68,12 @@ final class LiveWindowInput implements AutoCloseable {
         if(queue.size()>=64){clearQueue();queue.add(new Packet(null,0,0));touching=false;enqueue();return;}
         queue.add(new Packet(MotionEvent.obtainNoHistory(source),w,h));enqueue();
     }
+    synchronized boolean offerKey(android.view.KeyEvent key) {
+        if (closed || queue.size() >= 64 || key.getAction() == android.view.KeyEvent.ACTION_MULTIPLE) return false;
+        queue.add(new Packet(key));
+        enqueue();
+        return true;
+    }
     private void clearQueue(){while(!queue.isEmpty())queue.removeFirst().recycle();}
     synchronized void cancel(){
         if(closed)return;
@@ -74,6 +87,21 @@ final class LiveWindowInput implements AutoCloseable {
             Packet p;
             synchronized(this){p=queue.poll();if(p==null){scheduled=false;return;}}
             try{
+                if (p.key != null) {
+                    if (owner != this || pipe == null || !pipe.alive()) {
+                        end();
+                        pipe = client.liveInputPipe(task);
+                        owner = this;
+                    }
+                    android.view.KeyEvent key = p.key;
+                    String line = "key " + key.getAction() + " " + key.getKeyCode() + " "
+                            + key.getMetaState() + " " + key.getRepeatCount() + "\n";
+                    pipe.input().write(line.getBytes(StandardCharsets.UTF_8));
+                    pipe.input().flush();
+                    cancelIdle();
+                    idleClose = WORKER.schedule(LiveWindowInput::end, WARM_MILLIS, TimeUnit.MILLISECONDS);
+                    continue;
+                }
                 if(p.action<0){if(owner==this)end();continue;}
                 if(p.action==MotionEvent.ACTION_DOWN){
                     if(owner!=this||pipe==null||!pipe.alive()){
@@ -112,3 +140,4 @@ final class LiveWindowInput implements AutoCloseable {
         if(closed)return;cancel();closed=true;
     }
 }
+

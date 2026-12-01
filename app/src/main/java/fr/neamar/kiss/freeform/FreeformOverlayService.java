@@ -117,15 +117,6 @@ public final class FreeformOverlayService extends Service {
             service.requestRefresh();
     }
 
-    static void editableFocused(int display,String pkg){
-        FreeformOverlayService service=active.get();
-        if(service==null||service.destroyed||service.busy||service.stopping||!LiveWindowInput.recentInput())return;
-        for(LiveMiniWindow mini:service.miniatures.values()){
-            if(!mini.dead&&!mini.miniature&&mini.task.display==display&&mini.task.pkg.equals(pkg)){
-                service.operate(mini.task,"nativeInput",null);return;
-            }
-        }
-    }
     static void temporaryVisibilityChanged(){
         FreeformOverlayService service=active.get();
         if(service!=null&&!service.destroyed){
@@ -425,7 +416,6 @@ public final class FreeformOverlayService extends Service {
             try {
                 if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
-                if (fitKeyboardWindow(snapshot, area)) snapshot = FreeformSession.snapshot(this, area, false);
        	        if(home&&snapshot!=null&&(target!=null||FreeformSession.homeFocused(snapshot))){
                     if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot,target))
                         snapshot=FreeformSession.snapshot(this,area,false);
@@ -498,7 +488,7 @@ public final class FreeformOverlayService extends Service {
                     FreeformSession.Entry entry = state.entries.get(task.id);
                     if (entry != null && !entry.minimized && task.visible) { visible = true; break; }
                 }
-                later(keyboardPlacement != null ? 750 : hasOverlappingNativeWindows ? 1200 : visible ? 1800 : 8000);
+                later(hasOverlappingNativeWindows ? 1200 : visible ? 1800 : 8000);
             });
         });
     }
@@ -615,59 +605,6 @@ public final class FreeformOverlayService extends Service {
     }
 
     private boolean hasOverlappingNativeWindows;
-    private volatile KeyboardPlacement keyboardPlacement;
-    private static final class KeyboardPlacement {
-        final NativeTaskClient.Task original;
-        final long deadline = SystemClock.elapsedRealtime() + 9000;
-        Rect before, adjusted;
-
-        KeyboardPlacement(NativeTaskClient.Task original) {
-            this.original = original;
-        }
-    }
-
-    // Runs on the task worker. Use the observed IME edge and retain the saved popup geometry.
-    private boolean fitKeyboardWindow(FreeformSession.Snapshot snapshot, Rect usable) {
-        KeyboardPlacement placement = keyboardPlacement;
-        if (placement == null || snapshot == null) return false;
-        NativeTaskClient.Task target = null;
-        for (NativeTaskClient.Task candidate : snapshot.tasks) {
-            if (candidate.id == placement.original.id && candidate.user == placement.original.user
-                    && candidate.component.equals(placement.original.component)) {
-                target = candidate;
-                break;
-            }
-        }
-        if (target == null || target.mode != 5 || target.display != 0) {
-            keyboardPlacement = null;
-            return false;
-        }
-        Rect bounds = target.bounds;
-        NativeTaskClient client = new NativeTaskClient(this);
-        if (placement.adjusted != null) {
-            if (snapshot.imeTop != 0) return false;
-            keyboardPlacement = null;
-            return bounds.equals(placement.adjusted) && client.action("resize", target, placement.before);
-        }
-        if (SystemClock.elapsedRealtime() >= placement.deadline) {
-            keyboardPlacement = null;
-            return false;
-        }
-        if (!target.focused || snapshot.imeTop <= 0 || bounds.bottom <= snapshot.imeTop) return false;
-        Rect fitted = aboveKeyboard(bounds, usable, snapshot.imeTop, dp(40), dp(120));
-        if (fitted.equals(bounds) || !client.action("resize", target, fitted)) return false;
-        placement.before = new Rect(bounds);
-        placement.adjusted = fitted;
-        return true;
-    }
-
-    static Rect aboveKeyboard(Rect window, Rect screen, int keyboardTop, int captionHeight, int minimumHeight) {
-        Rect available = FreeformGeometry.contentArea(screen, captionHeight);
-        available.bottom = Math.min(available.bottom, keyboardTop);
-        if (available.height() < minimumHeight) return new Rect(window);
-        return FreeformGeometry.fit(window, available, 1);
-    }
-
     private int failedSnapshots;
     private final java.util.List<Occluder> occluders = new ArrayList<>();
 
@@ -836,11 +773,12 @@ public final class FreeformOverlayService extends Service {
         final android.widget.FrameLayout content;
         final android.view.TextureView texture;
         final TextView grip;
+        final View keyboardTarget;
         final WindowManager.LayoutParams lp;
         final LiveWindowInput input;
         final Rect screen=new Rect(), bounds=new Rect();
         android.view.Surface surface;
-        boolean miniature, initialized, dead;
+        boolean miniature, initialized, dead, keyboardRequested;
          LiveMiniWindow(NativeTaskClient.Task task,android.util.Size size){
             this.task=task;this.size=size;
             input=new LiveWindowInput(FreeformOverlayService.this,task,size);
@@ -882,11 +820,7 @@ public final class FreeformOverlayService extends Service {
             });
             content.addView(texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
             content.addOnLayoutChangeListener((v,left,top,right,bottom,ol,ot,or,ob)->{
-                int w=right-left,h=bottom-top;if(w<=0||h<=0)return;
-                float ratio=Math.min((float)w/size.getWidth(),(float)h/size.getHeight());
-                int tw=Math.max(1,Math.round(size.getWidth()*ratio)),th=Math.max(1,Math.round(size.getHeight()*ratio));
-                FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)texture.getLayoutParams();
-                if(p.width!=tw||p.height!=th){p.width=tw;p.height=th;texture.setLayoutParams(p);}
+                updatePreviewSize(right-left,bottom-top);
             });
             grip=control("◢",R.string.freeform_resize,()->{});
             grip.setBackground(background(false));
@@ -895,9 +829,40 @@ public final class FreeformOverlayService extends Service {
             lp=params(dp(180),dp(300),0,0);
             lp.flags|=WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
             lp.setTitle("Smart S live window "+task.id);
-            // A live texture is not a native editable Android window. Transfer the
-            // exact task to a native freeform window for the platform's real input connection.
-            TextView keyboard=control("⌨",R.string.freeform_keyboard,()->operate(task,"nativeInput",null));
+            keyboardTarget = new View(windowContext) {
+                @Override public boolean onCheckIsTextEditor() { return true; }
+
+                @Override public android.view.inputmethod.InputConnection onCreateInputConnection(
+                        android.view.inputmethod.EditorInfo info) {
+                    info.inputType = android.text.InputType.TYPE_CLASS_TEXT;
+                    info.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                            | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                            | android.view.inputmethod.EditorInfo.IME_ACTION_NONE;
+                    return new android.view.inputmethod.BaseInputConnection(this, false) {
+                        @Override public boolean sendKeyEvent(android.view.KeyEvent event) {
+                            return input.offerKey(event);
+                        }
+                    };
+                }
+
+                @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+                    if (!keyboardRequested || event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK)
+                        return super.dispatchKeyEvent(event);
+                    return input.offerKey(event);
+                }
+
+                @Override public void onWindowFocusChanged(boolean focused) {
+                    super.onWindowFocusChanged(focused);
+                    if (focused && keyboardRequested) post(() -> {
+                        android.view.WindowInsetsController controller = getWindowInsetsController();
+                        if (keyboardRequested && controller != null) controller.show(WindowInsets.Type.ime());
+                    });
+                }
+            };
+            keyboardTarget.setFocusableInTouchMode(true);
+            // A non-clickable input target shares the existing overlay, leaving preview taps intact.
+            content.addView(keyboardTarget, 0, new FrameLayout.LayoutParams(1, 1));
+            TextView keyboard=control("⌨",R.string.freeform_keyboard,this::toggleKeyboard);
             bar.addView(keyboard,2,new LinearLayout.LayoutParams(dp(20),dp(36)));
             View.OnTouchListener move=TemporaryFloatingVisibility.hideHold(localGesture(false,false));
             icon.setOnTouchListener(move);label.setOnTouchListener(move);
@@ -915,13 +880,57 @@ public final class FreeformOverlayService extends Service {
                 return true;
             });
         }
+        private void updatePreviewSize(int width, int height) {
+            if (width <= 0 || height <= 0) return;
+            float scale = Math.min((float) width / size.getWidth(), (float) height / size.getHeight());
+            int previewWidth = miniature ? Math.max(1, Math.round(size.getWidth() * scale)) : width;
+            int previewHeight = miniature ? Math.max(1, Math.round(size.getHeight() * scale)) : height;
+            FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) texture.getLayoutParams();
+            if (layout.width != previewWidth || layout.height != previewHeight) {
+                layout.width = previewWidth;
+                layout.height = previewHeight;
+                texture.setLayoutParams(layout);
+            }
+        }
+
+        private void toggleKeyboard() {
+            if (dead || miniature || !view.isAttachedToWindow()) return;
+            if (keyboardRequested && view.getRootWindowInsets() != null
+                    && view.getRootWindowInsets().isVisible(WindowInsets.Type.ime())) {
+                closeKeyboard();
+                return;
+            }
+            for (LiveMiniWindow other : miniatures.values()) {
+                if (other != this && other.keyboardRequested) other.closeKeyboard();
+            }
+            bringForward();
+            keyboardRequested = true;
+            lp.flags &= ~(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+            TemporaryFloatingVisibility.update(wm, view, lp);
+            keyboardTarget.requestFocus();
+            keyboardTarget.post(() -> {
+                android.view.WindowInsetsController controller = keyboardTarget.getWindowInsetsController();
+                if (keyboardRequested && controller != null) controller.show(WindowInsets.Type.ime());
+            });
+        }
+
+        private void closeKeyboard() {
+            if (!keyboardRequested) return;
+            keyboardRequested = false;
+            android.view.WindowInsetsController controller = keyboardTarget.getWindowInsetsController();
+            if (controller != null) controller.hide(WindowInsets.Type.ime());
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            if (view.isAttachedToWindow()) TemporaryFloatingVisibility.update(wm, view, lp);
+        }
+
         void bringForward() {
             if (dead || miniature || stopping || !view.isAttachedToWindow()) return;
             LiveMiniWindow front = null;
             for (LiveMiniWindow window : miniatures.values()) {
                 if (!window.miniature && window.view.isAttachedToWindow()) front = window;
             }
-            if (front == this) return;
+            if (front == this || keyboardRequested) return;
             // Android assigns overlay order on attach. The task and its display lease stay alive.
             try {
                 wm.removeViewImmediate(view);
@@ -948,7 +957,9 @@ public final class FreeformOverlayService extends Service {
             if(dragging>0)return;
             boolean small=entry.minimized;
             if(initialized && miniature!=small)input.cancel();
+            if (small) closeKeyboard();
             miniature=small;
+            updatePreviewSize(content.getWidth(), content.getHeight());
             TemporaryFloatingVisibility.mark(view,small,TemporaryFloatingVisibility.taskKey(task));
             bar.setVisibility(small?View.GONE:View.VISIBLE);
             grip.setVisibility(small?View.GONE:View.VISIBLE);
@@ -988,7 +999,10 @@ public final class FreeformOverlayService extends Service {
                             moved|=Math.abs(dx)>slop||Math.abs(dy)>slop;
                             if(moved){
                                 Rect target=new Rect(start);
-                                if(resize){target.right=Math.max(target.left+dp(180),target.right+dx);target.bottom=Math.max(target.top+dp(200),target.bottom+dy);}
+                                if (resize) {
+                                    target.right = Math.min(screen.right, Math.max(target.left + dp(180), start.right + dx));
+                                    target.bottom = Math.min(screen.bottom, Math.max(target.top + dp(200), start.bottom + dy));
+                                }
                                 else target.offset(dx,dy);
                                 bounds.set(FreeformGeometry.fit(target,screen,1));align(view,lp,bounds);
                             }
@@ -1011,7 +1025,7 @@ public final class FreeformOverlayService extends Service {
         private void detach(){
             if(surface!=null){LiveBubbleDisplays.detachPreview(task.id,surface);surface.release();surface=null;}
         }
-        void destroy(){dead=true;input.close();detach();}
+        void destroy(){closeKeyboard();dead=true;input.close();detach();}
     }
 
     private static final class Decoration {
@@ -1460,7 +1474,7 @@ public final class FreeformOverlayService extends Service {
         if(live!=null)live.input.cancel();
         main.removeCallbacks(poll); main.removeCallbacks(periodicPoll);
         // Do not leave standalone border strips on the old surface while Android reparents it.
-        if ("minimize".equals(action) || "maximize".equals(action) || "close".equals(action) || "nativeInput".equals(action)) {
+        if ("minimize".equals(action) || "maximize".equals(action) || "close".equals(action)) {
             Decoration decor = decorations.remove(task.id);
             if (decor != null) {
                 java.util.ArrayList<View> old = new java.util.ArrayList<>(decor.borders);
@@ -1480,7 +1494,6 @@ public final class FreeformOverlayService extends Service {
             catch (RuntimeException failure) { ok = false; }
             final boolean result = ok;
             main.post(() -> {
-                if (result && "nativeInput".equals(action)) keyboardPlacement = new KeyboardPlacement(task);
                 if ("maximize".equals(action)) {
                     if (result) lastMaximized = task;
                     maximizing = null;

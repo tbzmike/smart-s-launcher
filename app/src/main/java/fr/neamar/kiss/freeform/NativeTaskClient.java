@@ -18,7 +18,6 @@ import org.json.JSONObject;
 final class NativeTaskClient {
     static final int USER = Process.myUid() / 100000;
     private final Context app;
-    int imeTop = -1;
     private Task observedPark;
     private boolean observedConfigPinned;
     boolean parkedConfigPinned(){return observedConfigPinned;}
@@ -50,7 +49,6 @@ final class NativeTaskClient {
         JSONObject result = invoke(withFrames ? "frames" : "identities", "");
         if (result == null || !result.optBoolean("ok")) return null;
         try {
-            imeTop = result.optInt("imeTop", -1);
             JSONArray rows = result.getJSONArray("tasks");
             List<Task> tasks = new ArrayList<>();
             for (int i = 0; i < rows.length(); i++) tasks.add(new Task(rows.getJSONObject(i)));

@@ -146,13 +146,6 @@ public final class FullscreenBubbleService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (saved == null || stopped || event.getPackageName() == null) return;
-        // Only use the widget class and display identity, never inspect or store editor text.
-        if(event.getEventType()==AccessibilityEvent.TYPE_VIEW_FOCUSED&&event.getDisplayId()>0){
-            String cls=String.valueOf(event.getClassName());
-            if(cls.endsWith("EditText")||cls.endsWith("AutoCompleteTextView"))
-                FreeformOverlayService.editableFocused(event.getDisplayId(),event.getPackageName().toString());
-            return;
-        }
         // A parked app's accessibility events are not a foreground change on
         // the phone. API 33+ supplies the originating display on the event.
         if(event.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY
@@ -505,3 +498,4 @@ public final class FullscreenBubbleService extends AccessibilityService {
     @Override public void onInterrupt() {}
     @Override public void onDestroy() { shutdown(); if (connected.get()==this) connected.clear(); super.onDestroy(); }
 }
+

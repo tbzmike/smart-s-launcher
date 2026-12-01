@@ -571,16 +571,6 @@ public final class FreeformRealGesture207Test {
         Rect r=target.get();tap(r.centerX(),r.centerY());
     }
 
-    @Test public void keyboardFitPreservesWidthAndLeavesCaptionRoom() {
-        Rect screen = new Rect(0, 0, 1000, 1800);
-        Rect original = new Rect(100, 300, 800, 1600);
-        Rect fitted = FreeformOverlayService.aboveKeyboard(original, screen, 1050, 80, 240);
-        assertEquals(original.width(), fitted.width());
-        assertTrue(fitted.top >= 80 && fitted.bottom <= 1050);
-        assertEquals(new Rect(100, 300, 800, 1600), original);
-        assertEquals(original, FreeformOverlayService.aboveKeyboard(original, screen, 190, 80, 240));
-    }
-
     @Test public void overlappingAppLeavesOnlyExposedCaptionTouchable() {
         Rect backTitle = new Rect(24, 409, 542, 469);
         android.graphics.Region exposed = new android.graphics.Region(backTitle);
@@ -1245,7 +1235,7 @@ public final class FreeformRealGesture207Test {
         }
     }
 
-    @Test public void nativeKeyboardInputFromLiveWindow() throws Exception {
+    @Test public void keyboardAndHorizontalResizeKeepTheSameLiveWindow() throws Exception {
         SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(app);
         boolean oldRoot=prefs.getBoolean("root-mode",false),oldLive=FreeformMinimizeStyle.live(app);
         assertTrue(prefs.edit().putBoolean("root-mode",true).commit());
@@ -1262,37 +1252,17 @@ public final class FreeformRealGesture207Test {
             id=task(await("keyboard fixture exists",d->task(d)!=null)).getInt("id");
             assertEquals(FreeformOverlayService.OPEN_VERIFIED,FreeformOverlayService.openManaged(app,ComponentName.unflattenFromString(COMPONENT)));
             Rect live=liveOverlay(false);
-            // The keyboard button precedes the four existing right-hand controls.
+            JSONObject original=task(await("same task on virtual display",d->task(d)!=null && task(d).getInt("display")>0));
+            int display=original.getInt("display");
+            android.util.Size source=null;
+            for (NativeTaskClient.Task row : new NativeTaskClient(app).list(false))
+                if (row.id==id) source=LiveBubbleDisplays.previewSize(row);
+            assertNotNull(source);
+            // The fixture editor spans the center of the live preview.
+            tap(live.centerX(), live.centerY()+dp(18));
             tap(live.right-dp(148),live.top+dp(20));
-            JSONObject nativeWindow=await("exact live task returns as native editable floating window",d->attached(d)
-                    &&task(d).getInt("display")==0&&task(d).getInt("id")==id);
-            Rect prior=bounds(task(nativeWindow));
-            Rect editor=null;
-            long editorEnd=SystemClock.elapsedRealtime()+12000;
-            do{
-                for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
-                    android.view.accessibility.AccessibilityNodeInfo root=window.getRoot();
-                    if(root==null)continue;
-                    for(android.view.accessibility.AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText("Keyboard input fixture")){
-                        if(!node.isEditable()||!PKG.contentEquals(node.getPackageName()))continue;
-                        Rect rect=new Rect();node.getBoundsInScreen(rect);if(!rect.isEmpty()){editor=rect;break;}
-                    }
-                    if(editor!=null)break;
-                }
-                if(editor==null)SystemClock.sleep(100);
-            }while(editor==null&&SystemClock.elapsedRealtime()<editorEnd);
-            // Some emulator accessibility caches omit an EditText after display
-            // reparent. Use the actual fixture's laid-out editor coordinates,
-            // not a guessed position, and still require real IME/text delivery.
-            if(editor==null){
-                String log=shell("logcat -d -s SmartImeFixture:I");
-                java.util.regex.Matcher m=java.util.regex.Pattern.compile("editor "+id+" 0 (\\d+) (\\d+) (\\d+) (\\d+)").matcher(log);
-                while(m.find())editor=new Rect(Integer.parseInt(m.group(1)),Integer.parseInt(m.group(2)),
-                        Integer.parseInt(m.group(3)),Integer.parseInt(m.group(4)));
-            }
-            assertNotNull("Real floating application editor is visible",editor);
-            assertTrue("Editor belongs to visible floating frame",Rect.intersects(editor,frame(task(state()))));
-            tap(editor.centerX(),editor.centerY());
+            await("keyboard leaves original task on the live display",d->task(d)!=null
+                    &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
             boolean keyboard=false;
             long imeEnd=SystemClock.elapsedRealtime()+12000;
             do{
@@ -1313,9 +1283,9 @@ public final class FreeformRealGesture207Test {
                     }
                 }
                 try (java.io.FileWriter out = new java.io.FileWriter(new File(dir, "ime-logcat.txt"))) {
-                    out.write("Tapped " + editor + "\n" + shell("logcat -d -t 3000"));
+                    out.write(shell("logcat -d -t 3000"));
                 }
-                evidence("ime-editor.png", prior, false);
+                evidence("ime-editor.png", live, false);
             }
             assertTrue("Actual Android input method window is visible",keyboard);
             shell("input text keyboard233");
@@ -1327,8 +1297,21 @@ public final class FreeformRealGesture207Test {
             }while(!typed&&SystemClock.elapsedRealtime()<typedEnd);
             assertTrue("Text reached the same floating task",typed);
             shell("input keyevent KEYCODE_BACK");
-            await("IME dismissal restores previous native popup geometry",d->attached(d)
-                    &&FreeformGeometry.near(bounds(task(d)),prior,dp(8)));
+            await("task is still live after IME dismissal",d->task(d)!=null
+                    &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
+            Rect before = liveOverlay(false);
+            int dx = before.right + dp(28) < usable.right ? dp(28) : -dp(28);
+            motion(MotionEvent.ACTION_DOWN, before.right-dp(12), before.bottom-dp(12));
+            motion(MotionEvent.ACTION_MOVE, before.right-dp(12)+dx, before.bottom-dp(12));
+            motion(MotionEvent.ACTION_UP, before.right-dp(12)+dx, before.bottom-dp(12));
+            long end = SystemClock.elapsedRealtime() + 5000;
+            Rect after = before;
+            while (after.width() == before.width() && SystemClock.elapsedRealtime() < end) {
+                SystemClock.sleep(100);
+                after = liveOverlay(false);
+            }
+            assertTrue("Horizontal-only gesture changes width", Math.abs(after.width()-before.width()) > dp(12));
+            assertEquals("Horizontal-only gesture preserves height",before.height(),after.height());
         }finally{
             shell("am force-stop "+PKG);app.stopService(new android.content.Intent(app,FreeformOverlayService.class));
             instrumentation.waitForIdleSync();FreeformTestTransport.install(null);
