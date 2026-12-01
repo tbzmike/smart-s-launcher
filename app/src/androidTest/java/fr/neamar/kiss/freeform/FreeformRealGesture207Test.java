@@ -365,7 +365,8 @@ public final class FreeformRealGesture207Test {
         livePixels("fullscreen-live-one.png",stackTexture(one,1,size));
         assertEquals("First miniature must preserve the Activity and avoid new intents",originalActivity,
                 activityState(firstId,firstTask.display,homeStarted));
-        assertMotion("shrink",firstId);
+        assertFalse("Home does not replay a second launcher shrink",
+                shell("logcat -d -s SmartSCardMotion:I").contains("begin shrink task="+firstId));
         long homeToPreview=SystemClock.elapsedRealtime()-homeStarted;
         Rect holdContent=stackTexture(one,1,size);
         motion(MotionEvent.ACTION_DOWN,holdContent.centerX(),holdContent.centerY());
@@ -461,7 +462,8 @@ public final class FreeformRealGesture207Test {
         Rect again=stackFrame(2);
         livePixels("fullscreen-live-return.png",stackTexture(again,2,size));
         assertEquals("Third park retains exact Activity",originalActivity,activityState(firstId,firstTask.display,finalParkStarted));
-        assertMotion("shrink",firstId);
+        assertFalse("Home does not replay a second launcher shrink",
+                shell("logcat -d -s SmartSCardMotion:I").contains("begin shrink task="+firstId));
         tap(again.right-dp(12),again.top+dp(12));
         await("Close selected card only",d->task(d)==null&&d.getJSONArray("tasks").toString().contains(second));
         Rect remaining=stackFrame(1);

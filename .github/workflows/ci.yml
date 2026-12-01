@@ -5,6 +5,7 @@ on:
     branches:
       - '**'
       - '!feature/3.30.212-version-correction'
+      - '!feature/3.30.238-single-transition'
   pull_request:
     branches:
       - master
