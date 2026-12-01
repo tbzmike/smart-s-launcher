@@ -652,7 +652,7 @@ public final class FreeformOverlayService extends Service {
                     .append(e.minimized).append(':').append(e.liveWindow).append(':').append(e.bubbleX).append(':').append(e.bubbleY);
         }
         for (LiveMiniWindow live : miniatures.values()) {
-            if (!live.miniature) key.append('|').append(live.task.id).append(':').append(live.bounds);
+            if (live.view.isAttachedToWindow()) key.append('|').append(live.task.id).append(':').append(live.bounds);
         }
         String next = key.toString();
         if (next.equals(signature) && overlays.stream().allMatch(View::isAttachedToWindow)) return;
@@ -1048,7 +1048,7 @@ public final class FreeformOverlayService extends Service {
             visible.op(other.caption, android.graphics.Region.Op.DIFFERENCE);
         }
         for (LiveMiniWindow live : miniatures.values()) {
-            if (!live.miniature && live.view.isAttachedToWindow())
+            if (live.view.isAttachedToWindow())
                 visible.op(live.bounds, android.graphics.Region.Op.DIFFERENCE);
         }
     }
