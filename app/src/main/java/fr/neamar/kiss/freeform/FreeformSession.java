@@ -60,6 +60,7 @@ final class FreeformSession {
     static final class Snapshot {
         final List<NativeTaskClient.Task> tasks;
         final Map<Integer, Entry> entries;
+        int imeTop = -1;
         Snapshot(List<NativeTaskClient.Task> tasks, Map<Integer, Entry> entries) {
             this.tasks = tasks; this.entries = entries;
         }
@@ -183,7 +184,7 @@ final class FreeformSession {
         Map<Integer, Entry> entries = load(context);
         if (entries == null) return OpenResult.FAILED;
         NativeTaskClient client = new NativeTaskClient(context);
-        List<NativeTaskClient.Task> tasks = client.list();
+        List<NativeTaskClient.Task> tasks = client.list(false);
         if (tasks == null) return OpenResult.FAILED; // cannot safely deduplicate
         int id = select(tasks, component);
         if (id == FreeformTaskPolicy.AMBIGUOUS) return OpenResult.AMBIGUOUS;
@@ -191,14 +192,14 @@ final class FreeformSession {
             if (!KissApplication.getApplication(context).getRootHandler().launchFreeform(
                     component.getPackageName(), component.getClassName(), NativeTaskClient.USER)) return OpenResult.FAILED;
             // One start request only. Observe asynchronous publication, never retry the launch.
-            for (int attempt = 0; attempt < 4; attempt++) {
-                if (attempt != 0) SystemClock.sleep(200L * attempt);
-                tasks = client.list();
+            for (int attempt = 0; attempt < 8; attempt++) {
+                if (attempt != 0) SystemClock.sleep(220L * attempt / 2);
+                tasks = client.list(false);
                 if (tasks == null) continue;
                 id = select(tasks, component);
                 if (id == FreeformTaskPolicy.AMBIGUOUS) return OpenResult.REQUESTED_UNVERIFIED;
                 NativeTaskClient.Task candidate = find(tasks, id);
-                if (candidate != null && candidate.mode == 5 && candidate.visible
+                if (candidate != null && candidate.display == 0 && candidate.mode == 5
                         && !candidate.bounds.isEmpty()) {
                     if (!register) return OpenResult.VERIFIED;
                     Rect wanted = defaultPopup(context,candidate.component,popupArea(context, area));
@@ -255,9 +256,7 @@ final class FreeformSession {
             // native placement if the final observed geometry is not centered.
             for (int retry=0;retry<2;retry++) {
                 if (observed != null) {
-                    NativeTaskClient.Task settled=awaitGeometry(client,id,task.component,5,popup,tolerance(context),false);
-                    if (settled!=null) { observed=settled; break; }
-                    observed=null;
+                    break;
                 }
                 NativeTaskClient.Task current=find(client.list(false),id);
                 if(current==null||!task.component.equals(current.component)||current.display!=0||current.mode!=5)break;
@@ -411,12 +410,12 @@ final class FreeformSession {
         Map<Integer, Entry> entries = load(context);
         if (entries == null) return null;
         if (entries.isEmpty()) return new Snapshot(new ArrayList<>(), entries);
-        List<NativeTaskClient.Task> tasks = new NativeTaskClient(context).list();
+        NativeTaskClient client = new NativeTaskClient(context);
+        List<NativeTaskClient.Task> tasks = client.list();
         if (tasks == null) return null;
         boolean changed = false;
         if (normalize && !area.isEmpty()) {
             Rect safe = popupArea(context, area);
-            NativeTaskClient client = new NativeTaskClient(context);
             boolean requested = false;
             for (Entry entry : entries.values()) {
                 NativeTaskClient.Task task = exact(tasks, entry);
@@ -446,7 +445,9 @@ final class FreeformSession {
             }
         }
         if (changed && !save(context, entries)) return null;
-        return new Snapshot(tasks, entries);
+        Snapshot snapshot = new Snapshot(tasks, entries);
+        snapshot.imeTop = client.imeTop;
+        return snapshot;
     }
 
     static boolean homeFocused(Snapshot snapshot){
@@ -515,9 +516,9 @@ final class FreeformSession {
             if(after==null||after.id!=id||!component.equals(after.component)||after.display!=0||after.mode!=5||!after.visible)return false;
             // A task transferred from a virtual display can be visible before
             // the real display grants input focus. Focus the exact existing task.
-            if(!after.focused&&!client.action("focusPinned",after,null))return false;
             entry.liveWindow=false;entry.minimized=false;
-            return save(context,entries);
+            if (!save(context,entries)) return false;
+            return after.focused || client.action("focusPinned",after,null);
         }
         if("homeMinimize".equals(action)||"explicitHomeMinimize".equals(action)){
             boolean explicit="explicitHomeMinimize".equals(action);

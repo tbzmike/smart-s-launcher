@@ -1672,6 +1672,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (hasFocus && Build.VERSION.SDK_INT >= 35)
+            fr.neamar.kiss.freeform.SmartFloatingSidebar.refreshHandle();
         super.onWindowFocusChanged(hasFocus);
         systemUiVisibilityHelper.onWindowFocusChanged(hasFocus);
         if (hasFocus && searchEditText != null) {

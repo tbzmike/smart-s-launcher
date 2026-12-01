@@ -571,6 +571,16 @@ public final class FreeformRealGesture207Test {
         Rect r=target.get();tap(r.centerX(),r.centerY());
     }
 
+    @Test public void keyboardFitPreservesWidthAndLeavesCaptionRoom() {
+        Rect screen = new Rect(0, 0, 1000, 1800);
+        Rect original = new Rect(100, 300, 800, 1600);
+        Rect fitted = FreeformOverlayService.aboveKeyboard(original, screen, 1050, 80, 240);
+        assertEquals(original.width(), fitted.width());
+        assertTrue(fitted.top >= 80 && fitted.bottom <= 1050);
+        assertEquals(new Rect(100, 300, 800, 1600), original);
+        assertEquals(original, FreeformOverlayService.aboveKeyboard(original, screen, 190, 80, 240));
+    }
+
     @Test public void overlappingAppLeavesOnlyExposedCaptionTouchable() {
         Rect backTitle = new Rect(24, 409, 542, 469);
         android.graphics.Region exposed = new android.graphics.Region(backTitle);
@@ -639,6 +649,16 @@ public final class FreeformRealGesture207Test {
             if(enabled.isEmpty()) shell("settings delete secure enabled_accessibility_services");
             else shell("settings put secure enabled_accessibility_services "+enabled);
             Rect handle=switchBubble("Smart S floating sidebar handle");
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    SmartFloatingSidebar sidebar = SmartFloatingSidebar.current();
+                    android.view.View attached = (android.view.View) fieldValue(sidebar, "handle");
+                    ((WindowManager) fieldValue(sidebar, "wm")).removeViewImmediate(attached);
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            });
+            handle = switchBubble("Smart S floating sidebar handle");
             assertFalse("Sidebar works with bubble accessibility disabled",FullscreenBubbleService.serviceAuthorized(app));
             assertFalse("Sidebar remains usable with fullscreen bubbles off",FullscreenBubbleService.enabled(app));
             tap(handle.centerX(),handle.centerY());

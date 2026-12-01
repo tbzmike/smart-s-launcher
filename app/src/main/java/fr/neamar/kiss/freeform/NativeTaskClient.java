@@ -18,18 +18,20 @@ import org.json.JSONObject;
 final class NativeTaskClient {
     static final int USER = Process.myUid() / 100000;
     private final Context app;
+    int imeTop = -1;
     private Task observedPark;
     private boolean observedConfigPinned;
     boolean parkedConfigPinned(){return observedConfigPinned;}
     NativeTaskClient(Context context) { app = context.getApplicationContext(); }
 
     static final class Task {
-        final int id, user, mode, type, display;
+        final int id, user, mode, type, display, layerOrder;
         final String component, pkg;
         final boolean visible, focused;
         final Rect bounds, frame;
         Task(JSONObject row) throws org.json.JSONException {
             display = row.optInt("display",0); id = row.getInt("id"); user = row.getInt("user"); mode = row.getInt("mode");
+            layerOrder = row.optInt("layerOrder", -1);
             type = row.getInt("type"); component = row.getString("component");
             pkg = row.getString("pkg"); visible = row.getBoolean("visible");
             focused = row.getBoolean("focused");
@@ -48,6 +50,7 @@ final class NativeTaskClient {
         JSONObject result = invoke(withFrames ? "frames" : "identities", "");
         if (result == null || !result.optBoolean("ok")) return null;
         try {
+            imeTop = result.optInt("imeTop", -1);
             JSONArray rows = result.getJSONArray("tasks");
             List<Task> tasks = new ArrayList<>();
             for (int i = 0; i < rows.length(); i++) tasks.add(new Task(rows.getJSONObject(i)));

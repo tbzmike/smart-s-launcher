@@ -425,6 +425,7 @@ public final class FreeformOverlayService extends Service {
             try {
                 if(visibilityChange)FreeformSession.temporaryVisibility(this,area,hide);
                 snapshot = FreeformSession.snapshot(this, area, normalize);
+                if (fitKeyboardWindow(snapshot, area)) snapshot = FreeformSession.snapshot(this, area, false);
        	        if(home&&snapshot!=null&&(target!=null||FreeformSession.homeFocused(snapshot))){
                     if(FreeformSession.minimizeMaximizedOnHome(this,area,snapshot,target))
                         snapshot=FreeformSession.snapshot(this,area,false);
@@ -497,7 +498,7 @@ public final class FreeformOverlayService extends Service {
                     FreeformSession.Entry entry = state.entries.get(task.id);
                     if (entry != null && !entry.minimized && task.visible) { visible = true; break; }
                 }
-                later(hasOverlappingNativeWindows ? 650 : visible ? 1800 : 8000);
+                later(keyboardPlacement != null ? 750 : hasOverlappingNativeWindows ? 1200 : visible ? 1800 : 8000);
             });
         });
     }
@@ -614,17 +615,72 @@ public final class FreeformOverlayService extends Service {
     }
 
     private boolean hasOverlappingNativeWindows;
+    private volatile KeyboardPlacement keyboardPlacement;
+    private static final class KeyboardPlacement {
+        final NativeTaskClient.Task original;
+        final long deadline = SystemClock.elapsedRealtime() + 9000;
+        Rect before, adjusted;
+
+        KeyboardPlacement(NativeTaskClient.Task original) {
+            this.original = original;
+        }
+    }
+
+    // Runs on the task worker. Use the observed IME edge and retain the saved popup geometry.
+    private boolean fitKeyboardWindow(FreeformSession.Snapshot snapshot, Rect usable) {
+        KeyboardPlacement placement = keyboardPlacement;
+        if (placement == null || snapshot == null) return false;
+        NativeTaskClient.Task target = null;
+        for (NativeTaskClient.Task candidate : snapshot.tasks) {
+            if (candidate.id == placement.original.id && candidate.user == placement.original.user
+                    && candidate.component.equals(placement.original.component)) {
+                target = candidate;
+                break;
+            }
+        }
+        if (target == null || target.mode != 5 || target.display != 0) {
+            keyboardPlacement = null;
+            return false;
+        }
+        Rect bounds = target.bounds;
+        NativeTaskClient client = new NativeTaskClient(this);
+        if (placement.adjusted != null) {
+            if (snapshot.imeTop != 0) return false;
+            keyboardPlacement = null;
+            return bounds.equals(placement.adjusted) && client.action("resize", target, placement.before);
+        }
+        if (SystemClock.elapsedRealtime() >= placement.deadline) {
+            keyboardPlacement = null;
+            return false;
+        }
+        if (!target.focused || snapshot.imeTop <= 0 || bounds.bottom <= snapshot.imeTop) return false;
+        Rect fitted = aboveKeyboard(bounds, usable, snapshot.imeTop, dp(40), dp(120));
+        if (fitted.equals(bounds) || !client.action("resize", target, fitted)) return false;
+        placement.before = new Rect(bounds);
+        placement.adjusted = fitted;
+        return true;
+    }
+
+    static Rect aboveKeyboard(Rect window, Rect screen, int keyboardTop, int captionHeight, int minimumHeight) {
+        Rect available = FreeformGeometry.contentArea(screen, captionHeight);
+        available.bottom = Math.min(available.bottom, keyboardTop);
+        if (available.height() < minimumHeight) return new Rect(window);
+        return FreeformGeometry.fit(window, available, 1);
+    }
+
     private int failedSnapshots;
     private final java.util.List<Occluder> occluders = new ArrayList<>();
 
     private static final class Occluder {
         final int order;
         final boolean focused;
+        final int layer;
         final Rect frame;
         final Rect caption;
-        Occluder(int order, boolean focused, Rect frame, Rect caption) {
+        Occluder(int order, boolean focused, int layer, Rect frame, Rect caption) {
             this.order = order;
             this.focused = focused;
+            this.layer = layer;
             this.frame = frame;
             this.caption = caption;
         }
@@ -652,11 +708,14 @@ public final class FreeformOverlayService extends Service {
             key.append('|').append(task.id).append(':').append(task.component)
                     .append(':').append(task.display).append(':').append(task.mode).append(':')
                     .append(task.visible).append(':').append(freeformCount > 1 && task.focused).append(':').append(task.bounds)
-                    .append(':').append(task.frame);
+                    .append(':').append(task.frame).append(':').append(task.layerOrder);
         }
         for (FreeformSession.Entry e : state.entries.values()) {
             key.append('|').append(e.id).append(':').append(e.component).append(':')
                     .append(e.minimized).append(':').append(e.liveWindow).append(':').append(e.bubbleX).append(':').append(e.bubbleY);
+        }
+        for (LiveMiniWindow live : miniatures.values()) {
+            if (!live.miniature) key.append('|').append(live.task.id).append(':').append(live.bounds);
         }
         String next = key.toString();
         if (next.equals(signature) && overlays.stream().allMatch(View::isAttachedToWindow)) return;
@@ -675,7 +734,7 @@ public final class FreeformOverlayService extends Service {
                 if (Rect.intersects(previous.frame, frame) || Rect.intersects(previous.caption, frame)
                         || Rect.intersects(previous.frame, caption)) hasOverlappingNativeWindows = true;
             }
-            occluders.add(new Occluder(i, t.focused, frame, caption));
+            occluders.add(new Occluder(i, t.focused, t.layerOrder, frame, caption));
         }
         boolean ok = true;
         int bubbleIndex = 0;
@@ -700,6 +759,7 @@ public final class FreeformOverlayService extends Service {
             decor.frame.set(frame);
             decor.focused = task.focused;
             decor.order = i;
+            decor.layer = task.layerOrder;
             // Keep the controls as a pair; never leave an orphan title or resize handle.
             // The focused task is in front even when a ROM reports stale task ordering.
             // Keep each visible managed window controllable; build back-to-front.
@@ -957,7 +1017,7 @@ public final class FreeformOverlayService extends Service {
     private static final class Decoration {
         final Rect frame = new Rect();
         final java.util.List<View> borders = new java.util.ArrayList<>();
-        int order;
+        int order, layer;
         boolean focused;
         FrameLayout title, corner;
         WindowManager.LayoutParams titleParams, cornerParams;
@@ -965,9 +1025,17 @@ public final class FreeformOverlayService extends Service {
 
     private void subtractFrontWindows(android.graphics.Region visible, Decoration current) {
         for (Occluder other : occluders) {
-            if (current.focused || other.order == current.order || (!other.focused && other.order > current.order)) continue;
+            if (other.order == current.order) continue;
+            boolean inFront = current.layer >= 0 && other.layer >= 0
+                    ? other.layer < current.layer
+                    : !current.focused && (other.focused || other.order < current.order);
+            if (!inFront) continue;
             visible.op(other.frame, android.graphics.Region.Op.DIFFERENCE);
             visible.op(other.caption, android.graphics.Region.Op.DIFFERENCE);
+        }
+        for (LiveMiniWindow live : miniatures.values()) {
+            if (!live.miniature && live.view.isAttachedToWindow())
+                visible.op(live.bounds, android.graphics.Region.Op.DIFFERENCE);
         }
     }
 
@@ -1412,6 +1480,7 @@ public final class FreeformOverlayService extends Service {
             catch (RuntimeException failure) { ok = false; }
             final boolean result = ok;
             main.post(() -> {
+                if (result && "nativeInput".equals(action)) keyboardPlacement = new KeyboardPlacement(task);
                 if ("maximize".equals(action)) {
                     if (result) lastMaximized = task;
                     maximizing = null;

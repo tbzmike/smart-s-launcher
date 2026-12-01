@@ -161,8 +161,18 @@ public final class NativeTaskBridge {
                         rows.put(info);
                     }
                 }
+                // Express compositor order relative to app tasks. Launcher overlay attachments,
+                // notifications and keyboard layers must never invalidate otherwise stable controls.
+                List<JSONObject> layered = new java.util.ArrayList<>();
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    if (row.has("layerOrder") && row.getInt("mode") == 5) layered.add(row);
+                    else row.remove("layerOrder");
+                }
+                layered.sort(java.util.Comparator.comparingInt(row -> row.optInt("layerOrder")));
+                for (int i = 0; i < layered.size(); i++) layered.get(i).put("layerOrder", i);
                 if ("frames".equals(action)) {
-                    emit(new JSONObject().put("ok", true).put("tasks", rows));
+                    emit(new JSONObject().put("ok", true).put("tasks", rows).put("imeTop", imeTop(windows)));
                     return;
                 }
                 JSONArray decorations = decorationFrames(windows);
@@ -866,7 +876,8 @@ public final class NativeTaskBridge {
                     && top.equals(candidate.getClass().getField("topActivity").get(candidate))) matches++;
         }
         if (matches != 1) return;
-        for (Object window : windows) {
+        for (int layer = 0; layer < windows.size(); layer++) {
+            Object window = windows.get(layer);
             Class<?> type = window.getClass();
             if (type.getField("displayId").getInt(window) != 0
                     || !type.getField("isVisible").getBoolean(window)
@@ -874,8 +885,27 @@ public final class NativeTaskBridge {
             Rect frame = (Rect) type.getField("bounds").get(window);
             if (frame != null && !frame.isEmpty()) {
                 putFrame(info, frame, "compositor");
+                info.put("layerOrder", layer);
                 return;
             }
+        }
+    }
+
+    private static int imeTop(List<?> windows) {
+        if (windows == null) return -1;
+        try {
+            for (Object window : windows) {
+                Class<?> type = window.getClass();
+                if (type.getField("displayId").getInt(window) != 0
+                        || !type.getField("isVisible").getBoolean(window)) continue;
+                String name = (String) type.getField("name").get(window);
+                if (!"InputMethod".equals(name)) continue;
+                Rect bounds = (Rect) type.getField("bounds").get(window);
+                if (bounds != null && !bounds.isEmpty()) return bounds.top;
+            }
+            return 0;
+        } catch (ReflectiveOperationException unavailable) {
+            return -1;
         }
     }
 

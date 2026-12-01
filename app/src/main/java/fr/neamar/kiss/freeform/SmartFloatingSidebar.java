@@ -33,7 +33,7 @@ import fr.neamar.kiss.result.AppResult;
 import fr.neamar.kiss.result.Result;
 import java.util.*;
  
- /** Main-thread overlay owned by the existing accessibility service. Only an open panel
+ /** Main-thread overlay for the application process. Only an open panel
   * holds rows; the existing provider pool provides the indexed snapshot on demand. */
 @RequiresApi(35)
 public final class SmartFloatingSidebar {
@@ -68,7 +68,7 @@ public final class SmartFloatingSidebar {
         if (sidebar != null) sidebar.settingsVisible(visible);
     }
 
-    static void refreshHandle() {
+    public static void refreshHandle() {
         SmartFloatingSidebar sidebar = current();
         if (sidebar != null) sidebar.sync();
     }
@@ -101,6 +101,7 @@ public final class SmartFloatingSidebar {
     private boolean destroyed,settingsVisible,removingHandle;
     private final Runnable recoverHandle=this::sync;
     private long lastLaunch;
+    private int attachFailures;
     SmartFloatingSidebar(Context c,WindowManager wm){
         context=c;this.wm=wm;
         prefs=PreferenceManager.getDefaultSharedPreferences(c);
@@ -119,14 +120,14 @@ public final class SmartFloatingSidebar {
     }
     void sync(){
         if(!allowed()){if(panel!=null)close();if(handle!=null||main.hasCallbacks(recoverHandle))dropHandle();return;}
-        if(handle!=null&&(handle.isAttachedToWindow()||handle.getParent()!=null))return;
+        if(handle!=null&&handle.isAttachedToWindow()){attachFailures=0;return;}
         if(handle!=null)dropHandle();
         TextView h=new TextView(context);
         h.setText(left()?"›":"‹");h.setTextSize(17);h.setGravity(Gravity.CENTER);h.setTextColor(Color.WHITE);
         h.setContentDescription("Open Smart S floating app sidebar");
         h.setBackground(shape(0xff334155));h.setAlpha(Math.max(10,Math.min(100,prefs.getInt("smart-sidebar-opacity",55)))/100f);
         h.setOnClickListener(v->toggle());
-        h.setOnTouchListener(TemporaryFloatingVisibility.hideHold(new View.OnTouchListener(){
+        h.setOnTouchListener(new View.OnTouchListener(){
             float x,y;
             public boolean onTouch(View v,MotionEvent e){
                 switch(e.getActionMasked()){
@@ -143,21 +144,33 @@ public final class SmartFloatingSidebar {
                     default:return true;
                 }
             }
-        }));
+        });
         WindowManager.LayoutParams p=params(dp(22),dp(Math.max(20,Math.min(120,prefs.getInt("smart-sidebar-length",45)))),false,"Smart S floating sidebar handle");
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
         h.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-            public void onViewAttachedToWindow(View v){}
+            public void onViewAttachedToWindow(View v){attachFailures=0;}
             public void onViewDetachedFromWindow(View v){
-                if(handle==v){handle=null;if(!removingHandle&&!destroyed&&!main.hasCallbacks(recoverHandle))main.postDelayed(recoverHandle,150);}
+                if(handle==v){handle=null;if(!removingHandle)retryHandle();}
             }
         });
-        try{TemporaryFloatingVisibility.add(wm,h,p);handle=h;}catch(RuntimeException unavailable){android.util.Log.w("SmartSidebar","Handle unavailable",unavailable);}
+        try {
+            TemporaryFloatingVisibility.add(wm,h,p);
+            handle=h;
+            if (!h.isAttachedToWindow()) retryHandle();
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("SmartSidebar","Handle unavailable",unavailable);
+            retryHandle();
+        }
+    }
+    private void retryHandle() {
+        if (allowed() && attachFailures < 4 && !main.hasCallbacks(recoverHandle)) {
+            main.postDelayed(recoverHandle, 250L << attachFailures++);
+        }
     }
     private void dropHandle(){main.removeCallbacks(recoverHandle);removingHandle=true;
         View old=handle;handle=null;remove(old);removingHandle=false;}
     void settingsVisible(boolean visible){if(settingsVisible==visible)return;settingsVisible=visible;sync();}
-    void relayout(){close();dropHandle();sync();}
+    void relayout(){close();dropHandle();attachFailures=0;sync();}
     boolean wantsRunningTasks(){return panel!=null&&"Running".equals(section);}
     void updateTasks(List<NativeTaskClient.Task> tasks){
         if(!prefs.getBoolean("smart-sidebar-enabled",false))return;
