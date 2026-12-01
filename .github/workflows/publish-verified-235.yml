@@ -1,0 +1,112 @@
+name: Publish verified Smart S Launcher 3.30.235 assets
+on:
+  push:
+    branches: [release/3.30.235-verified-assets]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 9c81073db768c28f836a704396ccfe0cb44d8287
+      - name: Verify the completed build and Android jobs and retrieve the signed package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 9c81073db768c28f836a704396ccfe0cb44d8287
+          SOURCE_RUN_ID: "46585001476"
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" --jq .head_sha | grep -Fx "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/attempts/2/jobs" > "$RUNNER_TEMP/verified-jobs.json"
+          jq -e '[.jobs[] | select(.conclusion == "success" and (.name | test("Build, lint|Android 35|Android 36")))] | length == 3' "$RUNNER_TEMP/verified-jobs.json"
+          gh run download "$SOURCE_RUN_ID" -n Smart-S-Launcher-3.30.235-signed -D signed
+          gh run download "$SOURCE_RUN_ID" -n release-input-235 -D unsigned
+          grep -Fx "$SOURCE_SHA" signed/source-commit.txt
+          sha256sum signed/SmartSLauncher.apk
+          expected="$(cut -d ' ' -f1 signed/SmartSLauncher.sha256)"
+          printf '%s  signed/SmartSLauncher.apk\n' "$expected" | sha256sum -c
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53' signed/apk-verification.txt
+          head -n 1 signed/package-badging.txt | grep -F "name='com.tbzmike.smartslauncher'" | grep -F "versionCode='664'" | grep -F "versionName='3.30.235'"
+          cp signed/SmartSLauncher.apk SmartSLauncher.apk
+          cp SmartSLauncher.apk smart-s-launcher-3.30.235.apk
+          cp unsigned/app-debug.apk SmartSLauncher-debug.apk
+          cp SmartSLauncher-debug.apk app-debug.apk
+          python3 scripts/prepare_updater_235.py
+          git archive --format=zip --output=source.zip HEAD
+      - name: Publish the tested APK and source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 9c81073db768c28f836a704396ccfe0cb44d8287
+          EARLIER_SHA: 6d2f66add0fff14fff62509ef2ab3544bab56e66
+        run: |
+          set -euo pipefail
+          TAG=v3.30.235
+          ref="refs/tags/$TAG"
+          current="$(git ls-remote origin "$ref" | cut -f1)"
+          if [ "$current" != "$SOURCE_SHA" ]; then
+            test "$current" = "$EARLIER_SHA"
+            git push --force-with-lease="$ref:$EARLIER_SHA" origin "$SOURCE_SHA:$ref"
+          fi
+          gh release upload "$TAG" --clobber SmartSLauncher.apk SmartSLauncher-debug.apk smart-s-launcher-3.30.235.apk app-debug.apk latest-green.json source.zip
+          gh release edit "$TAG" --latest --target "$SOURCE_SHA" --title "Smart S Launcher v3.30.235" --notes "Clear a single floating pin or all floating pins, and tap a floating window to bring it forward. Verified on Android 15 and 16."
+      - name: Refresh updater assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=updater-latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            git tag -f "$TAG" "$(git rev-parse HEAD)"
+            git push --force origin "refs/tags/$TAG"
+            gh release upload "$TAG" --clobber SmartSLauncher.apk SmartSLauncher-debug.apk latest-green.json
+          else
+            gh release create "$TAG" --target "$(git rev-parse HEAD)" --prerelease \
+              --title "Smart S Launcher — updater latest" \
+              SmartSLauncher.apk SmartSLauncher-debug.apk latest-green.json
+          fi
+          PUSH_DIR="$RUNNER_TEMP/smart-s-200-updater"
+          mkdir -p "$PUSH_DIR"
+          cp latest-green.json "$PUSH_DIR/"
+          cd "$PUSH_DIR"
+          git init -q
+          git checkout -qb updater-channel
+          git config user.name "github-actions[bot]"
+          git config user.email "41928282+github-actions[bot]@users.noreply.github.com"
+          git add latest-green.json
+          git commit -qm "Publish signed Smart S Launcher 3.30.235"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin HEAD:updater-channel
+      - name: Verify public updater endpoints and both signing variants
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/public-release.json" &&
+               curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/updater-channel/latest-green.json?check=$(date +%s)" -o "$RUNNER_TEMP/public-manifest.json" &&
+               python3 - "$RUNNER_TEMP/public-release.json" "$RUNNER_TEMP/public-manifest.json" <<'PY'
+          import json, sys, hashlib
+          from pathlib import Path
+          release, manifest = [json.loads(Path(p).read_text()) for p in sys.argv[1:]]
+          assert release["tag_name"] == "v3.30.235" and not release["draft"] and not release["prerelease"]
+          assert manifest["version"] == "3.30.235" and manifest["versionCode"] == 664
+          for channel, name in [("production", "SmartSLauncher.apk"), ("debug", "SmartSLauncher-debug.apk")]:
+              content = Path(name).read_bytes()
+              digest = hashlib.sha256(content).hexdigest()
+              asset = next(a for a in release["assets"] if a["name"] == name)
+              assert asset["state"] == "uploaded" and asset["size"] == len(content)
+              assert asset["digest"] == "sha256:" + digest
+              info = manifest[channel]
+              assert info["apkName"] == name and info["size"] == len(content)
+              assert info["sha256"] == digest and info["apkUrl"] == asset["browser_download_url"]
+          print("Public API and fallback manifest both match verified APKs")
+          PY
+            then exit 0; fi
+            sleep 10
+          done
+          exit 1
