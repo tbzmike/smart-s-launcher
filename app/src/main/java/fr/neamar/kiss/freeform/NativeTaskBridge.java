@@ -86,12 +86,15 @@ public final class NativeTaskBridge {
                         if (info == null || info.applicationInfo == null) break;
                         int action = Integer.parseInt(fields[1]), code = Integer.parseInt(fields[2]);
                         if (action != android.view.KeyEvent.ACTION_DOWN && action != android.view.KeyEvent.ACTION_UP) break;
+                        if (!selected.getClass().getField("isFocused").getBoolean(selected))
+                            atm.getMethod("setFocusedTask", int.class).invoke(service, id);
                         long now = android.os.SystemClock.uptimeMillis();
                         android.view.KeyEvent key = new android.view.KeyEvent(now, now, action, code,
                                 Integer.parseInt(fields[4]), Integer.parseInt(fields[3]),
                                 android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD);
                         setDisplay.invoke(key, display);
-                        inject.invoke(input, key, 0, info.applicationInfo.uid);
+                        if (!(Boolean) inject.invoke(input, key, 2, info.applicationInfo.uid))
+                            android.util.Log.w("SmartMini", "Key delivery failed for live task " + id);
                         continue;
                     }
                     byte[] bytes=android.util.Base64.decode(line,android.util.Base64.NO_WRAP);

@@ -1306,7 +1306,8 @@ public final class FreeformRealGesture207Test {
                 typed=shell("logcat -d -s SmartImeFixture:I").contains("verified "+id);
                 if(!typed)SystemClock.sleep(100);
             }while(!typed&&SystemClock.elapsedRealtime()<typedEnd);
-            assertTrue("Text reached the same floating task",typed);
+            assertTrue("Text reached the same floating task. "
+                    + shell("logcat -d -s SmartMini:V SmartImeFixture:V SmartLiveInput:V InputDispatcher:W"),typed);
             tap(live.right-dp(148),live.top+dp(20));
             await("task is still live after keyboard dismissal",d->task(d)!=null
                     &&task(d).getInt("id")==id&&task(d).getInt("display")==display);
