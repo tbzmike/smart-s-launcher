@@ -82,6 +82,7 @@ public final class FreeformOverlayService extends Service {
     private final java.util.Map<View, android.graphics.Point> overlayOrigins = new java.util.IdentityHashMap<>();
     @Nullable private GestureRun activeGesture;
     private boolean normalizeOnRefresh = true;
+    private int pendingNormalizationRetries;
     private final Rect lastDisplayArea=new Rect();
     private boolean visibilityPending=true;
     private static long homeUntil;
@@ -351,9 +352,8 @@ public final class FreeformOverlayService extends Service {
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         signature = "";
-        Rect current=wm==null?new Rect():displayAreaFor(wm);
-        normalizeOnRefresh|=!current.equals(lastDisplayArea);
-        lastDisplayArea.set(current);
+        // The overlay WindowManager can report the old metrics during this callback.
+        normalizeOnRefresh = true;
         if (activeGesture != null) activeGesture.cancel();
         if (dragging == 0) requestRefresh();
     }
@@ -408,8 +408,9 @@ public final class FreeformOverlayService extends Service {
             later(1000); return;
         }
         Rect area = displayAreaFor(wm);
+        if (!area.equals(lastDisplayArea)) pendingNormalizationRetries = 3;
+        boolean normalize = normalizeOnRefresh || pendingNormalizationRetries > 0;
         lastDisplayArea.set(area);
-        boolean normalize = normalizeOnRefresh;
         normalizeOnRefresh = false;
         final long generation=OPEN_GENERATION.get();
         final boolean visibilityChange=visibilityPending;
@@ -450,6 +451,11 @@ public final class FreeformOverlayService extends Service {
                     return;
                 }
                 failedSnapshots = 0;
+                if (!area.equals(displayAreaFor(wm))) {
+                    normalizeOnRefresh = true;
+                    requestRefresh();
+                    return;
+                }
                 if (state.entries.isEmpty()) {
                     // An empty read started before a new launch must never stop
                     // the service or remove its newly registered decorations.
@@ -469,6 +475,21 @@ public final class FreeformOverlayService extends Service {
                 }
                 if(homeUntil<=SystemClock.elapsedRealtime())homeTarget=null;
                 if (screenReady && dragging == 0) render(state);
+                if (normalize && pendingNormalizationRetries > 0) {
+                    Rect safe = FreeformGeometry.contentArea(area, dp(40));
+                    boolean outside = state.tasks.stream().anyMatch(task -> {
+                        FreeformSession.Entry entry = state.entries.get(task.id);
+                        return entry != null && entry.component.equals(task.component) && !entry.minimized
+                                && !entry.liveWindow && task.display == 0 && task.mode == 5 && task.visible
+                                && !safe.contains(task.bounds);
+                    });
+                    if (outside) {
+                        pendingNormalizationRetries--;
+                        later(350);
+                        return;
+                    }
+                    pendingNormalizationRetries = 0;
+                }
                 if(visibilityPending){requestRefresh();return;}
                 if(homeUntil>SystemClock.elapsedRealtime()){later(250);return;}
                 boolean visible = false;
