@@ -110,6 +110,10 @@ final class HistoryPreviewMatcher {
             if (quality > 0) ranked.get(quality).add(pojo);
         }
         // Stable ordering by lexical match quality; newest wins ties within each tier.
+        // A complete saved name must not pull in unrelated rows matching only some
+        // query tokens. Keep partial-token discovery for queries without an exact name.
+        // Stronger phrase/all-token matches remain eligible in either case.
+        if (!ranked.get(5).isEmpty()) ranked.get(1).clear();
         for (List<Pojo> tier : ranked) matches.addAll(tier);
         return matches;
     }
