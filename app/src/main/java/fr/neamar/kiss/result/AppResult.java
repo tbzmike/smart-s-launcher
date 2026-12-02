@@ -418,7 +418,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 }
             }
             if (sidebar && !AppLaunchUtils.isActivityEnabledNow(appContext, target)) {
-                if (managed) fr.neamar.kiss.freeform.FreeformOverlayService.cancelPreparedOpen();
+                if (managed && Build.VERSION.SDK_INT >= 35)
+                    fr.neamar.kiss.freeform.FreeformOverlayService.cancelPreparedOpen();
             } else if (Build.VERSION.SDK_INT >= 35) {
                 outcome = managed
                         ? fr.neamar.kiss.freeform.FreeformOverlayService.openManaged(appContext, target)
