@@ -47,9 +47,7 @@ public class QuerySearcher extends Searcher {
     public void cancelDatabaseWork() { databaseCancellation.cancel(); }
 
     /**
-     * Searcher/RecordAdapter emit stronger relevance later in the list. Keep every matching app
-     * and shortcut in a dedicated high-relevance band so launch targets stay at the physical bottom
-     * of search results for one-handed reachability, not only when the name is an exact match.
+     * Stronger lexical matches are displayed later, regardless of result type.
      */
     private static final int EXACT_REACHABILITY_RELEVANCE = 1_000_000;
     public static final String PREF_SEMANTIC_RERANK = "semantic-rerank-enabled";
@@ -62,6 +60,42 @@ public class QuerySearcher extends Searcher {
     private final List<Pojo> historySeed;
     private final List<Pojo> historyMatches = new ArrayList<>();
     private final Map<String, Pojo> found = new java.util.LinkedHashMap<>();
+    // Provider-owned relevance fields are mutable. Capture scores at acceptance, deduplicate by
+    // identity, and keep only the configured top N using a bounded ordered set.
+    private static final class Ranked {
+        final Pojo pojo;
+        final int score;
+        final String name;
+        Ranked(Pojo pojo) {
+            this.pojo = pojo;
+            score = pojo.relevance;
+            name = pojo.getName() == null ? "" : pojo.getName();
+        }
+    }
+    private final java.util.TreeSet<Ranked> best = new java.util.TreeSet<>((a, b) -> {
+        int comparison = Integer.compare(a.score, b.score);
+        if (comparison == 0) comparison = String.CASE_INSENSITIVE_ORDER.compare(b.name, a.name);
+        return comparison != 0 ? comparison : a.pojo.id.compareTo(b.pojo.id);
+    });
+    private final Map<String, Ranked> retained = new HashMap<>();
+
+    private void acceptRanked(Pojo pojo) {
+        if (pojo == null || pojo.id == null || getMaxResultCount() <= 0 || isCancelled()) return;
+        Ranked candidate = new Ranked(pojo);
+        Ranked previous = retained.get(pojo.id);
+        if (previous != null && candidate.score <= previous.score) return;
+        if (previous != null) best.remove(previous);
+        best.add(candidate);
+        retained.put(pojo.id, candidate);
+        if (best.size() > getMaxResultCount()) {
+            Ranked removed = best.pollFirst();
+            if (removed != null) retained.remove(removed.pojo.id);
+        }
+    }
+
+    private void acceptRanked(List<? extends Pojo> pojos) {
+        for (Pojo pojo : pojos) acceptRanked(pojo);
+    }
     private boolean semanticPass;
     private boolean semanticEnabled;
     private boolean semanticRerank;
@@ -122,7 +156,8 @@ public class QuerySearcher extends Searcher {
                 semanticMatches.add(pojo);
                 found.put(pojo.id,pojo);
             }
-            return super.addResults(semanticMatches);
+            acceptRanked(semanticMatches);
+            return !isCancelled();
         }
 
         for (Pojo pojo : pojos) {
@@ -135,6 +170,7 @@ public class QuerySearcher extends Searcher {
                 // Exact local matches of every result type must stay below weaker matches.
                 // History and semantic reranking must not pull them away from the bottom.
                 pojo.relevance = EXACT_REACHABILITY_RELEVANCE;
+                acceptRanked(pojo);
                 continue;
             }
 
@@ -167,12 +203,9 @@ public class QuerySearcher extends Searcher {
                 if (pojo.isDisabled()) pojo.relevance -= 200;
             }
             promoteLaunchTarget(pojo);
+            acceptRanked(pojo);
         }
-        return super.addResults(pojos);
-    }
-
-    public void publishProviderProgress() {
-        if (!isCancelled()) publishCurrentResults();
+        return !isCancelled();
     }
 
     @Override
@@ -193,12 +226,7 @@ public class QuerySearcher extends Searcher {
         configureSemanticSearch(dataHandler);
         dataHandler.requestResults(query, this);
         mergeMissingHistoryMatches();
-
-        // Lexical results are still published immediately. Semantic HNSW retrieval never blocks
-        // them behind a provider-wide embedding scan.
-        if (semanticEnabled && !lexicalIds.isEmpty() && !isCancelled()) {
-            publishCurrentResults();
-        }
+        searchAllSavedTargets(activity, dataHandler);
 
         if (!isCancelled()
                 && SemanticRetrievalPolicy.useHnsw(
@@ -220,6 +248,9 @@ public class QuerySearcher extends Searcher {
             int historyLimit = HistorySearcher.configuredMaxHistoryResults(prefs);
             SearchRecallCache.remember(activity, dataHandler, query,
                     new ArrayList<>(found.values()), historyLimit);
+            List<Pojo> ordered = new ArrayList<>(best.size());
+            for (Ranked entry : best) ordered.add(entry.pojo);
+            setFinalOrderedResults(ordered);
         }
         return null;
     }
@@ -239,7 +270,33 @@ public class QuerySearcher extends Searcher {
             lexicalIds.add(pojo.id);
             missing.add(pojo);
         }
-        if (!missing.isEmpty()) super.addResults(missing);
+        acceptRanked(missing);
+    }
+
+    /** Stage two includes saved targets beyond the instant History limit. */
+    private void searchAllSavedTargets(MainActivity activity, DataHandler dataHandler) {
+        if (isCancelled() || getMaxResultCount() <= 0) return;
+        Set<String> excluded = new HashSet<>(dataHandler.getExcludedFromHistory());
+        HistorySearcher resolver = new HistorySearcher(activity, false);
+        String normalized = normalize(query);
+        try {
+            for (String id : DBHelper.getAllSavedSearchIds(activity, databaseCancellation)) {
+                if (isCancelled()) return;
+                if (id == null || excluded.contains(id) || lexicalIds.contains(id)) continue;
+                Pojo pojo = resolver.resolveHistoryTarget(activity, dataHandler, id);
+                if (pojo == null || excluded.contains(pojo.id) || excluded.contains(pojo.getHistoryId())
+                        || lexicalIds.contains(pojo.id) || !isVisibleHnswCandidate(pojo)) continue;
+                int quality = SearchMatchQuality.rank(normalized, normalize(pojo.getName()), candidateText(pojo));
+                if (quality == 0) continue;
+                pojo.relevance = 180;
+                promoteLaunchTarget(pojo);
+                lexicalIds.add(pojo.id);
+                found.put(pojo.id, pojo);
+                acceptRanked(pojo);
+            }
+        } catch (android.os.OperationCanceledException cancelled) {
+            if (!isCancelled()) throw cancelled;
+        }
     }
 
     private boolean isVisibleByFrozenSearchPolicy(Pojo pojo) {
@@ -358,7 +415,7 @@ public class QuerySearcher extends Searcher {
                 found.put(pojo.id,pojo);
         }
 
-        if (!semanticMatches.isEmpty()) super.addResults(semanticMatches);
+        acceptRanked(semanticMatches);
     }
 
     private int normalizeLocalLexicalRelevance(int rawRelevance) {

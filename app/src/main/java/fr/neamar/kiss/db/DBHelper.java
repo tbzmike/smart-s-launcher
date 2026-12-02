@@ -178,6 +178,23 @@ public class DBHelper {
         });
     }
 
+    /** The deep query reads every distinct saved identity, not the Home display window.
+     * SQL deduplicates repeated launches/aliases before Java resolves the actual targets.
+     */
+    public static List<String> getAllSavedSearchIds(Context context, CancellationSignal cancellation) {
+        return DatabaseRecovery.run(context, db -> {
+            List<String> ids = new ArrayList<>();
+            try (Cursor cursor = db.rawQuery("SELECT record FROM history UNION SELECT record FROM search_recall",
+                    null, cancellation)) {
+                while (cursor.moveToNext()) {
+                    cancellation.throwIfCanceled();
+                    ids.add(cursor.getString(0));
+                }
+            }
+            return ids;
+        });
+    }
+
     /** Read the most recently found query/result associations, oldest to newest. */
     public static List<SearchRecallRow> getRecentSearchRecall(Context context, int maxItems) {
         if (maxItems <= 0) return Collections.emptyList();

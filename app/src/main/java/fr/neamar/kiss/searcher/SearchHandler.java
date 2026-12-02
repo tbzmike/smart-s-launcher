@@ -73,6 +73,10 @@ public class SearchHandler {
     private Pojo lastLaunch;
     private long lastLaunchTime;
     private Runnable pendingQuery;
+    private WeakReference<MainActivity> queryOwner = new WeakReference<>(null);
+    private long queryDeadline;
+    private boolean queryFinished;
+    private boolean querySuspended;
     private Runnable pendingCommunicationRetry;
     private long communicationRetryGeneration = -1L;
     private boolean launcherVisible;
@@ -126,11 +130,13 @@ public class SearchHandler {
      */
     public void search(@NonNull Searcher.Type type, @NonNull MainActivity activity,
                        String query, boolean isRefresh) {
-        if (isRefresh && lastSearchType == Searcher.Type.QUERY && pendingQuery != null) {
-            // Notification/provider refreshes must neither bypass nor keep restarting the user's
-            // five-second deadline. The saved-window preview is the only work allowed here.
-            publishImmediateQueryPreview(activity, lastSearchQuery, searchGeneration.get());
-            return;
+        // A provider/notification refresh is not new user input. It must never republish,
+        // restart the delay, or rerun a completed QUERY on the same live Activity.
+        if (isRefresh && lastSearchType == Searcher.Type.QUERY) {
+            if (queryOwner.get() == activity) return;
+            type = Searcher.Type.QUERY;
+            query = lastSearchQuery;
+            isRefresh = false;
         }
         final long generation = searchGeneration.incrementAndGet();
         cancelPendingCommunicationRetry();
@@ -156,43 +162,11 @@ public class SearchHandler {
             lastSearchQuery = query;
             publishImmediateQueryPreview(activity, query, generation);
 
-            // Stage 2: ONE delayed full search, five seconds after the latest keystroke.
-            // Every new query, Home return, pause/cancel or different search type removes
-            // this callback; generation checking also protects against stale requests.
-            final WeakReference<MainActivity> target = new WeakReference<>(activity);
-            final String capturedQuery = query;
-            final boolean capturedRefresh = isRefresh;
-            pendingQuery = new Runnable() {
-                @Override public void run() {
-                    if (pendingQuery != this) return;
-                    pendingQuery = null;
-                    MainActivity current = target.get();
-                    if (generation != searchGeneration.get()
-                            || lastSearchType != Searcher.Type.QUERY
-                            || !java.util.Objects.equals(capturedQuery, lastSearchQuery)
-                            || current == null || current.isFinishing() || current.isDestroyed()) {
-                        if (current != null) current.setSearchQuickActions(false, false);
-                        return;
-                    }
-                    startSearch(Searcher.Type.QUERY, current, capturedQuery, capturedRefresh, generation);
-                }
-            };
-            mainHandler.postDelayed(pendingQuery, QUERY_DEBOUNCE_MS);
-            int savedLimit = getConfiguredHistoryResultCount(PreferenceManager.getDefaultSharedPreferences(activity));
-            if (savedLimit > 0 && !SearchRecallCache.ready(savedLimit)) {
-                historySeedExecutor.execute(() -> {
-                    MainActivity owner = target.get();
-                    if (owner == null || generation != searchGeneration.get()) return;
-                    SearchRecallCache.warm(owner, fr.neamar.kiss.KissApplication.getApplication(owner).getDataHandler(), savedLimit);
-                    mainHandler.post(() -> {
-                        MainActivity current = target.get();
-                        if (current != null && pendingQuery != null && generation == searchGeneration.get())
-                            publishImmediateQueryPreview(current, capturedQuery, generation);
-                    });
-                });
-            }
-            queryActionActivity = target;
-            activity.setSearchQuickActions(true, query != null && !query.trim().isEmpty());
+            queryOwner = new WeakReference<>(activity);
+            queryFinished = false;
+            querySuspended = false;
+            queryDeadline = android.os.SystemClock.uptimeMillis() + QUERY_DEBOUNCE_MS;
+            scheduleDeepQuery(activity, query, isRefresh, generation);
             return;
         }
 
@@ -206,6 +180,29 @@ public class SearchHandler {
             refreshHistorySeedAndPublish(activity, generation);
         }
         startSearch(type, activity, query, isRefresh, generation);
+    }
+
+    private void scheduleDeepQuery(@NonNull MainActivity activity, String query,
+                                   boolean isRefresh, long generation) {
+        final WeakReference<MainActivity> target = new WeakReference<>(activity);
+        pendingQuery = new Runnable() {
+            @Override public void run() {
+                if (pendingQuery != this) return;
+                pendingQuery = null;
+                MainActivity current = target.get();
+                if (generation != searchGeneration.get() || lastSearchType != Searcher.Type.QUERY
+                        || !java.util.Objects.equals(query, lastSearchQuery)
+                        || current == null || current.isFinishing() || current.isDestroyed()) {
+                    if (current != null) current.setSearchQuickActions(false, false);
+                    return;
+                }
+                startSearch(Searcher.Type.QUERY, current, query, isRefresh, generation);
+            }
+        };
+        mainHandler.postDelayed(pendingQuery, Math.max(0L,
+                queryDeadline - android.os.SystemClock.uptimeMillis()));
+        queryActionActivity = target;
+        activity.setSearchQuickActions(true, query != null && !query.trim().isEmpty());
     }
 
     /** Consume the same pending callback once; do not schedule a second provider/database scan. */
@@ -292,8 +289,9 @@ public class SearchHandler {
         final Searcher.Type startedType = type;
         runningSearch = createSearcher(type, activity, query, isRefresh);
         runningSearch.setSearchDoneCallback((searcher, isCancelled) -> {
-            if (!isCancelled) {
+            if (!isCancelled && generation == searchGeneration.get()) {
                 completedSearchGeneration.set(generation);
+                if (startedType == Searcher.Type.QUERY) queryFinished = true;
                 if (startedType == Searcher.Type.HISTORY && generation == searchGeneration.get()
                         && searcher instanceof HistorySearcher) {
                     // The adapter has already been published on this UI turn.
@@ -714,7 +712,9 @@ public class SearchHandler {
         cancelPendingCommunicationRetry();
         historyScrollActive = false;
         clearPendingHistoryAfterScroll();
-        if (lastSearchType == Searcher.Type.QUERY) {
+        if (lastSearchType == Searcher.Type.QUERY && !queryFinished
+                && (pendingQuery != null || runningSearch != null)) {
+            querySuspended = true;
             // An inactive launcher must not wake up to run the five-second provider scan.
             // Resume re-arms it only if the QUERY view is still active.
             searchGeneration.incrementAndGet();
@@ -727,10 +727,12 @@ public class SearchHandler {
     /** Re-arm a postponed QUERY only after Home has returned to the foreground. */
     public void onLauncherResumed(@NonNull MainActivity activity) {
         launcherVisible = true;
-        if (lastSearchType == Searcher.Type.QUERY
-                && lastSearchQuery != null && !lastSearchQuery.trim().isEmpty()
-                && pendingQuery == null && runningSearch == null) {
-            search(Searcher.Type.QUERY, activity, lastSearchQuery, true);
+        if (lastSearchType == Searcher.Type.QUERY && querySuspended && !queryFinished
+                && queryOwner.get() == activity && lastSearchQuery != null
+                && !lastSearchQuery.trim().isEmpty() && pendingQuery == null && runningSearch == null) {
+            querySuspended = false;
+            // Resume only an interrupted second stage, not another instant publication.
+            scheduleDeepQuery(activity, lastSearchQuery, false, searchGeneration.get());
         }
     }
 
@@ -786,6 +788,7 @@ public class SearchHandler {
 
     /** Cancel last search if still running. */
     public void cancelSearch() {
+        querySuspended = false;
         searchGeneration.incrementAndGet();
         cancelPendingCommunicationRetry();
         cancelPendingQuery();

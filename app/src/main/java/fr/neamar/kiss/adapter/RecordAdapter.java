@@ -1300,36 +1300,8 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
                             ? null : reuseKey(result.getPojo()));
         }
 
-        // Final presentation boundary: every matching app and shortcut belongs at the physical
-        // bottom of search results. QuerySearcher also uses a reachability relevance band so these
-        // targets survive result limiting; this final stable partition guarantees their display
-        // position after history-preview and semantic publications are merged.
-        moveLaunchTargetsToBottom(updatedResults, query);
+        // The query worker supplies authoritative match-quality order, regardless of result type.
         updateResults(context, updatedResults, isRefresh, query);
-    }
-
-    private void moveLaunchTargetsToBottom(List<Result<?>> items, String query) {
-        if (items == null || items.size() < 2 || TextUtils.isEmpty(query)
-                || "<history>".equals(query)
-                || SearchHandler.getInstance().getLastSearchType() != Searcher.Type.QUERY) {
-            return;
-        }
-
-        List<Result<?>> normalResults = new ArrayList<>(items.size());
-        List<Result<?>> launchTargets = new ArrayList<>(4);
-        for (Result<?> result : items) {
-            Pojo pojo = result == null ? null : result.getPojo();
-            if (pojo instanceof AppPojo || pojo instanceof ShortcutPojo) {
-                launchTargets.add(result);
-            } else {
-                normalResults.add(result);
-            }
-        }
-        if (launchTargets.isEmpty()) return;
-
-        items.clear();
-        items.addAll(normalResults);
-        items.addAll(launchTargets);
     }
 
     private String reuseKey(Pojo pojo) {

@@ -127,6 +127,7 @@ final class HistoryPreviewMatcher {
             ranked.get(quality).add(pojo);
         }
         List<Pojo> result = new ArrayList<>(items.size());
+        if (!ranked.get(5).isEmpty()) ranked.get(1).clear();
         for (List<Pojo> tier : ranked) result.addAll(tier);
         return result;
     }

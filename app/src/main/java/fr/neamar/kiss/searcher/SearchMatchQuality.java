@@ -13,8 +13,14 @@ final class SearchMatchQuality {
     static int rank(String q, String name, String candidate) {
         if (q.isEmpty()) return 0;
         if (name.equals(q)) return 5;
-        if ((" " + name + " ").contains(" " + q + " ")) return 4;
-        if (name.startsWith(q) || (" " + name).contains(" " + q)) return 3;
+        String words = " " + name + " ";
+        if (words.contains(" " + q + " ")) return 4;
+        boolean allNameWords = true;
+        for (String token : q.split(" ")) {
+            if (!words.contains(" " + token + " ")) { allNameWords = false; break; }
+        }
+        if (allNameWords) return 4;
+        if (name.startsWith(q) || words.contains(" " + q)) return 3;
         if (q.length() < 2) return 0;
         if (candidate.contains(q)) return 2;
         boolean any = false, all = true;
