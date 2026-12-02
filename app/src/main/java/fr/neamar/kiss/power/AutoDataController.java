@@ -198,6 +198,8 @@ public final class AutoDataController {
             cancelAlarm(app);
             clearTrafficState(prefs);
             restoreIfOwned(app, prefs);
+            // Keep the actionable failure status and durable ownership on restore failure.
+            if (prefs.getBoolean(PREF_OWNED, false)) return;
         }
 
         if (!AutoDataPolicy.shouldSchedule(enabled, interactive, externallyConnected)) {
@@ -303,15 +305,16 @@ public final class AutoDataController {
             setStatus(app, "Unable to save restore state. Mobile data left unchanged.");
             return;
         }
-        if (!KissApplication.getApplication(app).getRootHandler().setMobileDataEnabled(false)) {
-            // If a vendor shell failed after applying the switch, keep ownership and
-            // restore instead of pretending it never changed the modem.
-            if (Boolean.FALSE.equals(isMobileDataEnabled(app))) {
-                restoreIfOwned(app, prefs);
-            } else {
-                prefs.edit().putBoolean(PREF_OWNED, false).commit();
-                setStatus(app, "Root unavailable or mobile data command failed. Data unchanged.");
-            }
+        boolean commandSucceeded = KissApplication.getApplication(app).getRootHandler().setMobileDataEnabled(false);
+        Boolean actual = isMobileDataEnabled(app);
+        if (Boolean.TRUE.equals(actual)) {
+            prefs.edit().putBoolean(PREF_OWNED, false).commit();
+            setStatus(app, "Mobile data remains on; Auto Data could not confirm the switch.");
+            return;
+        }
+        if (!commandSucceeded || actual == null) {
+            // An uncertain state is never grounds for discarding restore ownership.
+            restoreIfOwned(app, prefs);
             return;
         }
         setStatus(app, "Mobile data switched off by Auto Data; restores on screen-on or USB/charger.");
@@ -339,12 +342,13 @@ public final class AutoDataController {
             prefs.edit().putBoolean(PREF_OWNED, false).commit();
             return;
         }
-        if (KissApplication.getApplication(app).getRootHandler().setMobileDataEnabled(true)) {
+        KissApplication.getApplication(app).getRootHandler().setMobileDataEnabled(true);
+        if (Boolean.TRUE.equals(isMobileDataEnabled(app))) {
             prefs.edit().putBoolean(PREF_OWNED, false).commit();
             setStatus(app, "Mobile data restored by Auto Data.");
         } else {
-            // Keep ownership for a later retry when root becomes available.
-            setStatus(app, "Mobile data restore pending: grant Smart S root access.");
+            // A shell exit code is not modem readback; retry on the next relevant event.
+            setStatus(app, "Mobile data restore pending: check root access and mobile-data permissions.");
         }
     }
 

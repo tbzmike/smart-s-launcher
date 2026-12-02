@@ -377,14 +377,7 @@ public class SearchHandler {
                 unique.remove(item.id);
                 unique.put(item.id, item);
             }
-            List<Pojo> other = new ArrayList<>();
-            List<Pojo> launchTargets = new ArrayList<>();
-            for (Pojo item : unique.values()) {
-                if (item instanceof AppPojo || item instanceof ShortcutPojo) launchTargets.add(item);
-                else other.add(item);
-            }
-            other.addAll(launchTargets);
-            matches = other;
+            matches = HistoryPreviewMatcher.rankMerged(query, unique.values());
         }
         int from = Math.max(0, matches.size() - limit);
         List<Pojo> visible = limit <= 0 ? Collections.emptyList()

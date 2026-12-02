@@ -63,7 +63,8 @@ final class HistoryPreviewMatcher {
     static List<Pojo> match(MainActivity activity, SharedPreferences prefs, String query,
                             Snapshot history, int historyLimit) {
         List<Pojo> matches = new ArrayList<>();
-        List<Pojo> launchTargets = new ArrayList<>();
+        List<List<Pojo>> ranked = new ArrayList<>(6);
+        for (int i = 0; i < 6; i++) ranked.add(new ArrayList<>());
         String normalizedQuery = normalize(query);
         if (activity == null || prefs == null || normalizedQuery.isEmpty()
                 || history == null || historyLimit <= 0 || history.entries.isEmpty()) {
@@ -105,23 +106,25 @@ final class HistoryPreviewMatcher {
             }
             String name = entry.name;
             String candidate = entry.candidate;
-            boolean obvious = name.startsWith(normalizedQuery)
-                    || containsTokenPrefix(name, normalizedQuery);
-            if (!obvious && normalizedQuery.length() >= 2) {
-                obvious = candidate.contains(normalizedQuery);
-            }
-            if (obvious) {
-                if (pojo instanceof AppPojo || pojo instanceof ShortcutPojo) {
-                    launchTargets.add(pojo);
-                } else {
-                    matches.add(pojo);
-                }
-            }
+            int quality = SearchMatchQuality.rank(normalizedQuery, name, candidate);
+            if (quality > 0) ranked.get(quality).add(pojo);
         }
-        // Stable partition: preserve recency inside each group while keeping launchable app and
-        // shortcut matches at the physical bottom from the very first history-preview frame.
-        matches.addAll(launchTargets);
+        // Stable ordering by lexical match quality; newest wins ties within each tier.
+        for (List<Pojo> tier : ranked) matches.addAll(tier);
         return matches;
+    }
+
+    static List<Pojo> rankMerged(String query, java.util.Collection<Pojo> items) {
+        List<List<Pojo>> ranked = new ArrayList<>(6);
+        for (int i = 0; i < 6; i++) ranked.add(new ArrayList<>());
+        String q = normalize(query);
+        for (Pojo pojo : items) {
+            int quality = SearchMatchQuality.rank(q, normalize(pojo.getName()), candidateText(pojo));
+            ranked.get(quality).add(pojo);
+        }
+        List<Pojo> result = new ArrayList<>(items.size());
+        for (List<Pojo> tier : ranked) result.addAll(tier);
+        return result;
     }
 
     private static String candidateText(Pojo pojo) {

@@ -212,18 +212,21 @@ public class LoadAppPojos extends LoadPojos<AppPojo> {
             // launcher activity explicitly. Per-package queries recover apps that some ROMs omit from
             // the global launcher query while still respecting the real CATEGORY_LAUNCHER contract.
             if (persist&&!waitForScrollIdle()) return;
-            List<ApplicationInfo> installed = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS);
+            List<ApplicationInfo> installed = pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS
+                    | (persist ? 0 : PackageManager.MATCH_UNINSTALLED_PACKAGES));
             for (ApplicationInfo info : installed) {
                 if (isCancelled() || (persist&&!waitForScrollIdle())) break;
-                if (info == null || info.packageName == null) continue;
+                if (info == null || info.packageName == null
+                        || (info.flags & ApplicationInfo.FLAG_INSTALLED) == 0) continue;
                 String packageKey = packageKey(currentSerial, info.packageName);
                 if (seenPackages.contains(packageKey)) continue;
-                if (!isPackageDisabled(pm, info)) continue;
+                if (persist && !isPackageDisabled(pm, info)) continue;
 
                 Intent perPackage = new Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_LAUNCHER)
                         .setPackage(info.packageName);
-                List<ResolveInfo> packageLaunchers = pm.queryIntentActivities(perPackage, PackageManager.MATCH_DISABLED_COMPONENTS);
+                List<ResolveInfo> packageLaunchers = pm.queryIntentActivities(perPackage, PackageManager.MATCH_DISABLED_COMPONENTS
+                        | (persist ? 0 : PackageManager.MATCH_UNINSTALLED_PACKAGES));
                 if (packageLaunchers == null || packageLaunchers.isEmpty()) continue;
 
                 // Preserve the existing one-canonical-app-per-package model. Prefer an exported

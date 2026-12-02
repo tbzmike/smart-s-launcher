@@ -374,7 +374,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             ((fr.neamar.kiss.MainActivity)context).hideKeyboard();
         if (frozen) {
             AppLaunchUtils.ensurePackageEnabledAsync(context, pojo.packageName, getClassName(),
-                    true, explicitSidebar, enabled -> {
+                    !sidebar, explicitSidebar, enabled -> {
                         if (!enabled) {
                             if(prepared)fr.neamar.kiss.freeform.FreeformOverlayService.cancelPreparedOpen();
                             finishFreeformRequest();
@@ -402,16 +402,33 @@ public class AppResult extends ResultWithTags<AppPojo> {
         int userId = android.os.Process.myUid() / 100000;
         new Thread(() -> {
             int outcome = 0;
-            if (Build.VERSION.SDK_INT >= 35) {
+            ComponentName target = component;
+            if (sidebar && !AppLaunchUtils.isActivityEnabledNow(appContext, target)) {
+                // A previously frozen package may have changed its launcher activity.
+                // Resolve a genuine enabled launcher component, never a fullscreen fallback.
+                Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(pojo.packageName);
+                for (android.content.pm.ResolveInfo candidate : appContext.getPackageManager().queryIntentActivities(launcher, 0)) {
+                    if (candidate.activityInfo == null || !candidate.activityInfo.exported) continue;
+                    ComponentName resolved = new ComponentName(candidate.activityInfo.packageName, candidate.activityInfo.name);
+                    if (AppLaunchUtils.isActivityEnabledNow(appContext, resolved)) {
+                        target = resolved;
+                        break;
+                    }
+                }
+            }
+            if (sidebar && !AppLaunchUtils.isActivityEnabledNow(appContext, target)) {
+                if (managed) fr.neamar.kiss.freeform.FreeformOverlayService.cancelPreparedOpen();
+            } else if (Build.VERSION.SDK_INT >= 35) {
                 outcome = managed
-                        ? fr.neamar.kiss.freeform.FreeformOverlayService.openManaged(appContext, component)
-                        : fr.neamar.kiss.freeform.FreeformOverlayService.openBasic(appContext, component);
+                        ? fr.neamar.kiss.freeform.FreeformOverlayService.openManaged(appContext, target)
+                        : fr.neamar.kiss.freeform.FreeformOverlayService.openBasic(appContext, target);
             } else if (KissApplication.getApplication(appContext).getRootHandler()
                     .launchFreeform(component.getPackageName(), component.getClassName(), userId)) {
                 outcome = 2; // Explicit basic launch: request accepted, controls not verified.
             }
             final int result = outcome;
-            boolean accepted = result > 0;
+            boolean accepted = result > 0 && (!sidebar || result == 1);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 finishFreeformRequest();
                 if (wasFrozen) {
@@ -426,7 +443,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
                     boolean historyAllowed=!PreferenceManager.getDefaultSharedPreferences(context)
                             .getBoolean("freeze-history",false)
                             && !KissApplication.getApplication(context).getDataHandler().getExcludedFromHistory().contains(pojo.getHistoryId());
-                    if(remember && result==1 && historyAllowed){
+                    if(remember && result==1 && (historyAllowed || sidebar)){
                         if(sidebar)fr.neamar.kiss.freeform.SmartLaunchMemory.rememberSidebar(context,pojo.getHistoryId());
                         else fr.neamar.kiss.freeform.SmartLaunchMemory.remember(context,pojo.getHistoryId());
                         if(view!=null && fr.neamar.kiss.freeform.SmartLaunchMemory.shouldFloat(context,pojo.getHistoryId())){
@@ -440,7 +457,8 @@ public class AppResult extends ResultWithTags<AppPojo> {
                     Toast.makeText(context, result == 1 ? R.string.freeform_ready
                             : R.string.freeform_requested, Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(context, result == -2 ? R.string.freeform_ambiguous
+                    Toast.makeText(context, result == 2 ? R.string.freeform_requested
+                            : result == -2 ? R.string.freeform_ambiguous
                             : R.string.freeform_failed, Toast.LENGTH_LONG).show();
                 }
             });

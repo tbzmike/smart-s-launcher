@@ -6,6 +6,7 @@ on:
       - '**'
       - '!feature/3.30.212-version-correction'
       - '!feature/3.30.238-transition-verified-base'
+      - '!feature/3.30.239-search-sidebar-autodata'
   pull_request:
     branches:
       - master

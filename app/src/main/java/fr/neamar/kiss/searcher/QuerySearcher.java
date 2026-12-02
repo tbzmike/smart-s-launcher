@@ -51,7 +51,6 @@ public class QuerySearcher extends Searcher {
      * and shortcut in a dedicated high-relevance band so launch targets stay at the physical bottom
      * of search results for one-handed reachability, not only when the name is an exact match.
      */
-    private static final int LAUNCH_TARGET_BOTTOM_BASE = 900_000;
     private static final int EXACT_REACHABILITY_RELEVANCE = 1_000_000;
     public static final String PREF_SEMANTIC_RERANK = "semantic-rerank-enabled";
     public static final String PREF_SEMANTIC_WEIGHT = "semantic-rerank-weight";
@@ -133,7 +132,7 @@ public class QuerySearcher extends Searcher {
 
             int originalRelevance = pojo.relevance;
             if (isExactReachabilityMatch(pojo)) {
-                // Exact launch-target matches must stay below weaker messages/emails/etc.
+                // Exact local matches of every result type must stay below weaker matches.
                 // History and semantic reranking must not pull them away from the bottom.
                 pojo.relevance = EXACT_REACHABILITY_RELEVANCE;
                 continue;
@@ -396,24 +395,22 @@ public class QuerySearcher extends Searcher {
     }
 
     private boolean isExactReachabilityMatch(Pojo pojo) {
-        if (pojo == null || pojo.isDisabled() || !isLaunchTarget(pojo)) return false;
+        if (pojo == null || pojo instanceof SearchPojo) return false;
 
         String normalizedQuery = normalize(query);
         String normalizedName = normalize(pojo.getName());
         return !normalizedQuery.isEmpty() && normalizedName.equals(normalizedQuery);
     }
 
-    private boolean isLaunchTarget(Pojo pojo) {
-        return pojo instanceof AppPojo || pojo instanceof ShortcutPojo;
-    }
-
     private void promoteLaunchTarget(Pojo pojo) {
-        if (!isLaunchTarget(pojo) || pojo.relevance >= EXACT_REACHABILITY_RELEVANCE) return;
-
-        // Preserve ordering inside the app/shortcut band without allowing provider-specific fuzzy
-        // score ranges to escape it. All other result classes remain above this band in the list.
-        int localOrder = Math.max(-50_000, Math.min(50_000, pojo.relevance));
-        pojo.relevance = LAUNCH_TARGET_BOTTOM_BASE + localOrder;
+        if (pojo == null || pojo instanceof SearchPojo) return;
+        int quality = SearchMatchQuality.rank(normalize(query), normalize(pojo.getName()), candidateText(pojo));
+        if (quality == 5) {
+            pojo.relevance = EXACT_REACHABILITY_RELEVANCE;
+        } else if (quality > 0) {
+            int localOrder = Math.max(-49_999, Math.min(49_999, pojo.relevance));
+            pojo.relevance = 100_000 + quality * 180_000 + localOrder;
+        }
     }
 
     private float lexicalQuality(String rawQuery, Pojo pojo, boolean providerMatched) {

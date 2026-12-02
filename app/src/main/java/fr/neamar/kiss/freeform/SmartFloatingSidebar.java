@@ -285,14 +285,17 @@ public final class SmartFloatingSidebar {
         String term=query.trim().toLowerCase(Locale.ROOT);
         List<AppPojo> selected=new ArrayList<>();
         for(AppPojo app:all){
-            if("Fav".equals(section)&&!favorites.contains(app.getHistoryId()))continue;
-            if("Recent".equals(section)&&!recent.contains(app.getHistoryId()))continue;
-            if("Running".equals(section)&&!running.contains(app.packageName))continue;
+            // Text search is global across installed apps, including frozen ones.
+            if(term.isEmpty()){
+                if("Fav".equals(section)&&!favorites.contains(app.getHistoryId()))continue;
+                if("Recent".equals(section)&&!recent.contains(app.getHistoryId()))continue;
+                if("Running".equals(section)&&!running.contains(app.packageName))continue;
+            }
             if("Frozen".equals(section)&&!app.isDisabled())continue;
             if(!term.isEmpty()&&!app.getName().toLowerCase(Locale.ROOT).contains(term)&&!app.packageName.toLowerCase(Locale.ROOT).contains(term))continue;
             selected.add(app);
         }
-        if("Recent".equals(section)){
+        if(term.isEmpty()&&"Recent".equals(section)){
             Map<String,Integer> order=new HashMap<>();int i=0;for(String id:recent)order.put(id,i++);
             selected.sort(Comparator.comparingInt(app->order.getOrDefault(app.getHistoryId(),Integer.MAX_VALUE)));
         }
