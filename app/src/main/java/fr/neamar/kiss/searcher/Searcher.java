@@ -281,7 +281,9 @@ public abstract class Searcher extends AsyncTask<Void, Result<?>, Void> {
             }
         }
 
-        if (pojos.isEmpty()) {
+        // Empty background History results must use the same preservation/privacy policy
+        // as nonempty refreshes; clear() bypasses it and destroys the live viewport.
+        if (pojos.isEmpty() && !(this instanceof HistorySearcher && isRefresh && getMaxResultCount() > 0)) {
             activity.adapter.clear();
         } else {
             activity.adapter.updateWithPojos(activity, pojos, isRefresh, query);

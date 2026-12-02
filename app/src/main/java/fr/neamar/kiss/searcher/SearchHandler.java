@@ -134,8 +134,8 @@ public class SearchHandler {
         // restart the delay, or rerun a completed QUERY on the same live Activity.
         if (isRefresh && lastSearchType == Searcher.Type.QUERY) {
             if (queryOwner.get() == activity) return;
-            type = Searcher.Type.QUERY;
-            query = lastSearchQuery;
+            // A newly created Activity owns its own text, not the destroyed owner's query.
+            type = query == null || query.trim().isEmpty() ? Searcher.Type.HISTORY : Searcher.Type.QUERY;
             isRefresh = false;
         }
         final long generation = searchGeneration.incrementAndGet();
@@ -160,12 +160,11 @@ public class SearchHandler {
             stopHistoryAuxWorkers();
             lastSearchType = Searcher.Type.QUERY;
             lastSearchQuery = query;
-            publishImmediateQueryPreview(activity, query, generation);
-
             queryOwner = new WeakReference<>(activity);
             queryFinished = false;
             querySuspended = false;
             queryDeadline = android.os.SystemClock.uptimeMillis() + QUERY_DEBOUNCE_MS;
+            publishImmediateQueryPreview(activity, query, generation);
             scheduleDeepQuery(activity, query, isRefresh, generation);
             return;
         }
@@ -695,8 +694,10 @@ public class SearchHandler {
 
         if (!replay) return;
         MainActivity target = replayActivity != null ? replayActivity : activity;
+        final long replayGeneration = searchGeneration.get();
         mainHandler.post(() -> {
-            if (historyScrollActive || target.isFinishing() || target.isDestroyed()) return;
+            if (replayGeneration != searchGeneration.get()
+                    || historyScrollActive || target.isFinishing() || target.isDestroyed()) return;
             if (lastSearchType != Searcher.Type.HISTORY) return;
             search(Searcher.Type.HISTORY, target, lastSearchQuery, refresh);
         });
@@ -722,6 +723,14 @@ public class SearchHandler {
             cancelRunningSearch();
             stopHistoryAuxWorkers();
         }
+    }
+
+    /** A resume of the same visible query is not new input. */
+    public boolean canKeepQuery(@NonNull MainActivity activity, String query) {
+        return lastSearchType == Searcher.Type.QUERY && queryOwner.get() == activity
+                && query != null && !query.trim().isEmpty()
+                && java.util.Objects.equals(query, lastSearchQuery)
+                && (queryFinished || querySuspended || pendingQuery != null || runningSearch != null);
     }
 
     /** Re-arm a postponed QUERY only after Home has returned to the foreground. */
@@ -789,6 +798,7 @@ public class SearchHandler {
     /** Cancel last search if still running. */
     public void cancelSearch() {
         querySuspended = false;
+        clearPendingHistoryAfterScroll();
         searchGeneration.incrementAndGet();
         cancelPendingCommunicationRetry();
         cancelPendingQuery();

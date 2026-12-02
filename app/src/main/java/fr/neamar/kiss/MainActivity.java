@@ -683,6 +683,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
             SearchHandler.getInstance().restoreHomeHistory(this);
             displayClearOnInput();
             hideKeyboard();
+        } else if (SearchHandler.getInstance().canKeepQuery(this, searchEditText.getText().toString())) {
+            // Resume preserves stage one or the completed result; the handler resumes only
+            // interrupted deep work. Never manufacture another query from lifecycle callbacks.
         } else if (unchangedHomeResume) {
             // A second HOME press on the already-visible launcher is navigation, not new data.
             // Retain the existing results/icons instead of cancelling and rescanning History.

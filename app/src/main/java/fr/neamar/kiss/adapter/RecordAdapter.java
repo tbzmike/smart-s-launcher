@@ -102,6 +102,7 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
     private final WeakHashMap<View, Integer> verticalStyleSignatures = new WeakHashMap<>();
     private String[] sections = new String[0];
     private String lastRenderedQuery = null;
+    private long renderedHistoryResetGeneration = fr.neamar.kiss.db.DBHelper.historyResetGeneration();
     private String cachedOverflowMode = TextOverflowMode.AUTO_SCROLL;
     private String cachedHistoryLayout = "vertical";
     private boolean cachedVerticalHistory;
@@ -1271,6 +1272,9 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
         // shortcut was momentarily unavailable. Explicit user removal still works because
         // removeResult() updates this adapter immediately before any later refresh is considered.
         if (isRefresh
+                && renderedHistoryResetGeneration == fr.neamar.kiss.db.DBHelper.historyResetGeneration()
+                && lastRenderedQuery != null
+                && (lastRenderedQuery.isEmpty() || "<history>".equals(lastRenderedQuery))
                 && SearchHandler.getInstance().getLastSearchType() == Searcher.Type.HISTORY
                 && (TextUtils.isEmpty(query) || "<history>".equals(query))) {
             // Preserve rows across transient provider gaps, but never use that safety net to defeat
@@ -1294,6 +1298,9 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
                     preservable.remove(existingResult);
                 }
             }
+            // An empty transient refresh with every incumbent still eligible has no
+            // visible change. Do not rebind or reset the scroll position.
+            if (pojos.isEmpty() && preservable == results && !results.isEmpty()) return;
             updatedResults = HistoryRefreshPreserver.preserveMissing(
                     preservable, updatedResults,
                     result -> result == null || result.getPojo() == null
@@ -1364,6 +1371,7 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
         this.results.clear();
         this.results.addAll(updatedResults);
         lastRenderedQuery = normalizedQuery;
+        renderedHistoryResetGeneration = fr.neamar.kiss.db.DBHelper.historyResetGeneration();
         StringNormalizer.Result queryNormalized = StringNormalizer.normalizeWithResult(normalizedQuery, false);
         fuzzyScore = FuzzyFactory.createFuzzyScore(context, queryNormalized.codePoints, true);
         notifyDataSetChanged();
@@ -1433,6 +1441,7 @@ public class RecordAdapter extends BaseAdapter implements SectionIndexer {
         socialPresentationCache.clear();
         this.results.clear();
         lastRenderedQuery = null;
+        renderedHistoryResetGeneration = fr.neamar.kiss.db.DBHelper.historyResetGeneration();
         notifyDataSetChanged();
         parent.afterListChange();
     }

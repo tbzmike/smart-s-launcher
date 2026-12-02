@@ -27,6 +27,10 @@ import fr.neamar.kiss.utils.Log;
 
 public class DBHelper {
     private static final String TAG = DBHelper.class.getSimpleName();
+    private static final java.util.concurrent.atomic.AtomicLong historyResetGeneration =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public static long historyResetGeneration() { return historyResetGeneration.get(); }
     private DBHelper() {
     }
 
@@ -254,6 +258,7 @@ public class DBHelper {
         db.delete("history", "", null);
         db.delete("search_recall", "", null);
         });
+        historyResetGeneration.incrementAndGet();
         SearchRecallCache.invalidate();
     }
 

@@ -93,8 +93,10 @@ public final class TwoStageSearch240RegressionTest {
             }
         }
     }
-    @Test public void adapterDoesNotMoveAppsPastBetterSettings() {
+    @Test public void adapterDoesNotMoveAppsPastBetterSettings() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            BaselineBehaviorTest.await(scenario, a -> KissApplication.getApplication(a).getDataHandler().isAllProvidersLoaded(),
+                    "Ranking regression providers loaded");
             scenario.onActivity(a -> {
                 SearchHandler handler = SearchHandler.getInstance();
                 handler.search(Searcher.Type.QUERY, a, "apps", false);
