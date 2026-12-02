@@ -1,0 +1,184 @@
+name: Sign verified Smart S Launcher 3.30.239
+
+on:
+  push:
+    branches:
+      - release/3.30.239-signed
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: smart-s-release-239
+  cancel-in-progress: false
+
+env:
+  VERIFIED_SHA: "48e04cc5496e853ebffe90cd7333bbd3e4c16855"
+  VERIFIED_RUN: "46826970107"
+
+jobs:
+  release:
+    name: Sign and publish Smart S Launcher 3.30.239
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 48e04cc5496e853ebffe90cd7333bbd3e4c16855
+          fetch-depth: 1
+      - name: Require exact successful build and both runtime jobs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
+          test "$(git ls-remote origin refs/heads/feature/3.30.239-search-sidebar-autodata | cut -f1)" = "$VERIFIED_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > "$RUNNER_TEMP/run.json"
+          jq -e --arg sha "$VERIFIED_SHA" '.head_sha == $sha and .head_branch == "feature/3.30.239-search-sidebar-autodata" and .path == ".github/workflows/verify-239.yml" and .status == "completed" and .conclusion == "success" and .run_attempt == 1' "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          jq -e '.total_count == 3 and ([.jobs[] | select(.conclusion == "success")] | length) == 3 and ([.jobs[] | select(.name | contains("Android 35"))] | length) == 1 and ([.jobs[] | select(.name | contains("Android 36"))] | length) == 1 and ([.jobs[] | select(.name | contains("compile production APK"))] | length) == 1' "$RUNNER_TEMP/jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
+          jq -e --arg sha "$VERIFIED_SHA" '[.artifacts[] | select(.name == "release-input-239" and .id == 15579561494 and .expired == false and .workflow_run.head_sha == $sha and .digest == "sha256:f6a509507c48c8433a9942d87abb15e716c401576ea47346a9798ac18b752fcf")] | length == 1' "$RUNNER_TEMP/artifacts.json"
+          jq -e --arg sha "$VERIFIED_SHA" '[.artifacts[] | select(.name == "runtime-input-239" and .id == 15578802279 and .expired == false and .workflow_run.head_sha == $sha and .digest == "sha256:e81073f954927ce2a18d3b266772e1671c03b6fd8503820735d56b54513f8920")] | length == 1' "$RUNNER_TEMP/artifacts.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15579561494/zip" > "$RUNNER_TEMP/release.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15578802279/zip" > "$RUNNER_TEMP/runtime.zip"
+          echo "f6a509507c48c8433a9942d87abb15e716c401576ea47346a9798ac18b752fcf  $RUNNER_TEMP/release.zip" | sha256sum -c -
+          echo "e81073f954927ce2a18d3b266772e1671c03b6fd8503820735d56b54513f8920  $RUNNER_TEMP/runtime.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/release.zip" -d release-input
+          unzip -q "$RUNNER_TEMP/runtime.zip" -d runtime-input
+          test "$(cat runtime-input/source-commit.txt)" = "$VERIFIED_SHA"
+          (cd runtime-input && sha256sum -c SHA256SUMS)
+          cmp release-input/app-debug.apk runtime-input/minified-debug.apk
+          test -s release-input/app-release-unsigned.apk
+          grep -q 'versionCode 668' app/build.gradle
+          grep -q 'versionName "3.30.239"' app/build.gradle
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          test "$latest" = v3.30.238 || test "$latest" = v3.30.239
+      - name: Sign and verify the original app identity
+        shell: bash
+        env:
+          SMART_S_SIGNING_KEY_B64: ${{ secrets.SMART_S_SIGNING_KEY_B64 }}
+          SMART_S_SIGNING_STORE_PASSWORD: ${{ secrets.SMART_S_SIGNING_STORE_PASSWORD }}
+          SMART_S_SIGNING_KEY_ALIAS: ${{ secrets.SMART_S_SIGNING_KEY_ALIAS }}
+          SMART_S_SIGNING_KEY_PASSWORD: ${{ secrets.SMART_S_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/smart-s-200-release.p12"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          SDK="$ANDROID_HOME/build-tools/34.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+          test -n "$SMART_S_SIGNING_KEY_B64"
+          printf '%s' "$SMART_S_SIGNING_KEY_B64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          mkdir -p verified-apk
+          "$SDK/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 \
+            --ks-key-alias "$SMART_S_SIGNING_KEY_ALIAS" \
+            --ks-pass env:SMART_S_SIGNING_STORE_PASSWORD \
+            --key-pass env:SMART_S_SIGNING_KEY_PASSWORD \
+            --out verified-apk/SmartSLauncher.apk release-input/app-release-unsigned.apk
+          "$SDK/apksigner" verify --verbose --print-certs verified-apk/SmartSLauncher.apk | tee verified-apk/apk-verification.txt
+          CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' verified-apk/apk-verification.txt | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          test "$CERT" = '9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53'
+          "$SDK/aapt" dump badging verified-apk/SmartSLauncher.apk > verified-apk/package-badging.txt
+          head -n 1 verified-apk/package-badging.txt | grep -F "name='com.tbzmike.smartslauncher'" | grep -F "versionCode='668'" | grep -F "versionName='3.30.239'"
+          sha256sum verified-apk/SmartSLauncher.apk > verified-apk/SmartSLauncher.sha256
+          git rev-parse HEAD > verified-apk/source-commit.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Smart-S-Launcher-3.30.239-signed
+          path: verified-apk
+          archive: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Prepare release and updater assets
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ env.VERIFIED_SHA }}
+          SOURCE_RUN_ID: ${{ env.VERIFIED_RUN }}
+        run: |
+          set -euo pipefail
+          cp verified-apk/SmartSLauncher.apk SmartSLauncher.apk
+          cp SmartSLauncher.apk smart-s-launcher-3.30.239.apk
+          cp release-input/app-debug.apk SmartSLauncher-debug.apk
+          cp SmartSLauncher-debug.apk app-debug.apk
+          sed 's/3\.30\.238/3.30.239/g; s/VERSION_CODE = 667/VERSION_CODE = 668/' scripts/prepare_updater_238.py > "$RUNNER_TEMP/prepare_updater_239.py"
+          python3 "$RUNNER_TEMP/prepare_updater_239.py"
+          git archive --format=zip --output=source.zip HEAD
+          test -s source.zip
+      - name: Publish verified APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=v3.30.239
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha | grep -Fx "$VERIFIED_SHA"
+            if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq source.zip; then
+              gh release upload "$TAG" source.zip
+            fi
+          else
+            gh release create "$TAG" --latest --target "$VERIFIED_SHA" \
+              --title "Smart S Launcher v3.30.239" \
+              --notes "Search ranking, frozen-app discovery and floating launch improvements; AutoData state verification. Verified Android 15 and 16. Update with your existing signing edition." \
+              SmartSLauncher.apk SmartSLauncher-debug.apk smart-s-launcher-3.30.239.apk app-debug.apk latest-green.json source.zip
+          fi
+          gh release edit "$TAG" --latest --target "$VERIFIED_SHA"
+      - name: Refresh updater assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=updater-latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber SmartSLauncher.apk SmartSLauncher-debug.apk latest-green.json
+          else
+            gh release create "$TAG" --target "$VERIFIED_SHA" --prerelease \
+              --title "Smart S Launcher — updater latest" \
+              SmartSLauncher.apk SmartSLauncher-debug.apk latest-green.json
+          fi
+          PUSH_DIR="$RUNNER_TEMP/smart-s-239-updater"
+          git fetch --no-tags origin refs/heads/updater-channel
+          git worktree add --detach "$PUSH_DIR" FETCH_HEAD
+          cp latest-green.json "$PUSH_DIR/"
+          cd "$PUSH_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41928282+github-actions[bot]@users.noreply.github.com"
+          git add latest-green.json
+          if ! git diff --cached --quiet; then
+            git commit -qm "Publish signed Smart S Launcher 3.30.239"
+            git push origin HEAD:refs/heads/updater-channel
+          fi
+      - name: Verify public updater endpoints and both signing variants
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/public-release.json" &&
+               curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/updater-channel/latest-green.json?check=$(date +%s)" -o "$RUNNER_TEMP/public-manifest.json" &&
+               python3 - "$RUNNER_TEMP/public-release.json" "$RUNNER_TEMP/public-manifest.json" <<'PY'
+          import json, sys, hashlib
+          from pathlib import Path
+          release, manifest = [json.loads(Path(p).read_text()) for p in sys.argv[1:]]
+          assert release["tag_name"] == "v3.30.239" and not release["draft"] and not release["prerelease"]
+          assert manifest["version"] == "3.30.239" and manifest["versionCode"] == 668
+          for channel, name in [("production", "SmartSLauncher.apk"), ("debug", "SmartSLauncher-debug.apk")]:
+              content = Path(name).read_bytes()
+              digest = hashlib.sha256(content).hexdigest()
+              asset = next(a for a in release["assets"] if a["name"] == name)
+              assert asset["state"] == "uploaded" and asset["size"] == len(content)
+              assert asset["digest"] == "sha256:" + digest
+              info = manifest[channel]
+              assert info["apkName"] == name and info["size"] == len(content)
+              assert info["sha256"] == digest and info["apkUrl"] == asset["browser_download_url"]
+          print("Public API and fallback manifest both match verified APKs")
+          PY
+            then exit 0; fi
+            sleep 10
+          done
+          exit 1

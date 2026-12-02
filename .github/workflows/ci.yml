@@ -7,6 +7,7 @@ on:
       - '!feature/3.30.212-version-correction'
       - '!feature/3.30.238-transition-verified-base'
       - '!feature/3.30.239-search-sidebar-autodata'
+      - '!release/3.30.239-signed'
   pull_request:
     branches:
       - master
