@@ -2,6 +2,7 @@ package fr.neamar.kiss;
 
 import android.app.role.RoleManager;
 import android.app.AlarmManager;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -87,6 +88,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
 
         setPreferencesFromResource(R.xml.preferences, rootKey);
+        bindMoreApps(rootKey);
         configureFloatingHoldTimes();
         Preference sidebarGroup=findPreference("smart-floating-sidebar-settings");
         if(sidebarGroup!=null)sidebarGroup.setVisible(Build.VERSION.SDK_INT>=35);
@@ -154,6 +156,29 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         }
 
         permissionManager = new Permission(getActivity());
+    }
+
+    /** Local recommendations only. Android opens a public release page on an explicit tap. */
+    private void bindMoreApps(@Nullable String rootKey) {
+        if (!"more-apps-by-tebza".equals(rootKey)) return;
+        bindReleaseLink("more-apps-edgeswitch", "https://github.com/tbzmike/edgeswitch/releases/latest");
+        bindReleaseLink("more-apps-tebza-ir", "https://github.com/tbzmike/PulseIR/releases/latest");
+        bindReleaseLink("more-apps-tebza-toolbox", "https://github.com/tbzmike/TebzaToolbox/releases/latest");
+    }
+
+    private void bindReleaseLink(String preferenceKey, String url) {
+        Preference link = findPreference(preferenceKey);
+        if (link == null) return;
+        link.setOnPreferenceClickListener(preference -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                Toast.makeText(requireContext(), "No browser is available to open GitHub.",
+                        Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        });
     }
 
     private void configureFloatingHoldTimes(){

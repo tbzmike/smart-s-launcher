@@ -818,6 +818,31 @@
         <SwitchPreference app:key="smart-sidebar-autoclose" app:dependency="smart-sidebar-enabled"
             app:defaultValue="true" app:title="Close sidebar after launching"/>
     </PreferenceScreen>
+    <PreferenceScreen
+        app:key="more-apps-by-tebza"
+        app:order="990"
+        app:persistent="false"
+        app:summary="Discover other Android apps by Tebza"
+        app:title="More apps by Tebza">
+        <Preference
+            app:key="more-apps-edgeswitch"
+            app:persistent="false"
+            app:iconSpaceReserved="false"
+            app:title="EdgeSwitch"
+            app:summary="Universal phone search, multitasking sidebar and app freezer. Tap to open GitHub releases." />
+        <Preference
+            app:key="more-apps-tebza-ir"
+            app:persistent="false"
+            app:iconSpaceReserved="false"
+            app:title="Tebza IR"
+            app:summary="Universal infrared remote and Android TV controller. Tap to open GitHub releases." />
+        <Preference
+            app:key="more-apps-tebza-toolbox"
+            app:persistent="false"
+            app:iconSpaceReserved="false"
+            app:title="Tebza Toolbox"
+            app:summary="Everyday tools, measurements and calculators. Tap to open GitHub releases." />
+    </PreferenceScreen>
     <Preference
         app:key="rate-app"
         app:title="@string/rate_the_app" />
