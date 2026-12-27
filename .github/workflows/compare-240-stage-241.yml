@@ -1,0 +1,175 @@
+name: Compare exact 3.30.240 baseline and privately sign 3.30.241 candidate
+on:
+  push:
+    branches:
+      - baseline/3.30.240-android35-compare
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    name: Exact previously released Android 15 baseline comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: a70354f328aadbd2aeed34da51c9b96312b2ea5d
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-input-240
+          path: runtime-input
+          run-id: 46845526500
+          github-token: ${{ github.token }}
+      - name: Verify original release build artifact source and checksums
+        run: |
+          test "$(git rev-parse HEAD)" = 'a70354f328aadbd2aeed34da51c9b96312b2ea5d'
+          test "$(cat runtime-input/source-commit.txt)" = 'a70354f328aadbd2aeed34da51c9b96312b2ea5d'
+          (cd runtime-input && sha256sum -c SHA256SUMS)
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Recheck original production source with original emulator configuration
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          script: >-
+            bash -c 'export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; history_status=0; freeform_status=0; bash scripts/verify_201_battery_stability.sh || history_status=$?; bash scripts/verify_207_freeform_geometry.sh || freeform_status=$?; echo "Baseline retained regressions exit=$history_status; window continuity exit=$freeform_status"; test "$history_status" -eq 0 && test "$freeform_status" -eq 0'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: exact-240-baseline-android35-evidence
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
+
+  release:
+    name: Sign Smart S Launcher 3.30.241 candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6b0e0c64b8774eb2254323ebaaa221db03953b71
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-input-241
+          path: release-input
+          run-id: 52137072805
+          github-token: ${{ github.token }}
+      - name: Sign and verify the original app identity
+        shell: bash
+        env:
+          SMART_S_SIGNING_KEY_B64: ${{ secrets.SMART_S_SIGNING_KEY_B64 }}
+          SMART_S_SIGNING_STORE_PASSWORD: ${{ secrets.SMART_S_SIGNING_STORE_PASSWORD }}
+          SMART_S_SIGNING_KEY_ALIAS: ${{ secrets.SMART_S_SIGNING_KEY_ALIAS }}
+          SMART_S_SIGNING_KEY_PASSWORD: ${{ secrets.SMART_S_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/smart-s-200-release.p12"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          SDK="$ANDROID_HOME/build-tools/34.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+          test -n "$SMART_S_SIGNING_KEY_B64"
+          printf '%s' "$SMART_S_SIGNING_KEY_B64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          mkdir -p verified-apk
+          "$SDK/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 \
+            --ks-key-alias "$SMART_S_SIGNING_KEY_ALIAS" \
+            --ks-pass env:SMART_S_SIGNING_STORE_PASSWORD \
+            --key-pass env:SMART_S_SIGNING_KEY_PASSWORD \
+            --out verified-apk/SmartSLauncher.apk release-input/app-release-unsigned.apk
+          "$SDK/apksigner" verify --verbose --print-certs verified-apk/SmartSLauncher.apk | tee verified-apk/apk-verification.txt
+          CERT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' verified-apk/apk-verification.txt | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          test "$CERT" = '9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53'
+          "$SDK/aapt" dump badging verified-apk/SmartSLauncher.apk > verified-apk/package-badging.txt
+          head -n 1 verified-apk/package-badging.txt | grep -F "name='com.tbzmike.smartslauncher'" | grep -F "versionCode='670'" | grep -F "versionName='3.30.241'"
+          sha256sum verified-apk/SmartSLauncher.apk > verified-apk/SmartSLauncher.sha256
+          git rev-parse HEAD > verified-apk/source-commit.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Smart-S-Launcher-3.30.241-signed
+          path: verified-apk
+          archive: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Prepare release and updater assets
+        shell: bash
+        env:
+          SOURCE_SHA: 6b0e0c64b8774eb2254323ebaaa221db03953b71
+          SOURCE_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cp verified-apk/SmartSLauncher.apk SmartSLauncher.apk
+          cp SmartSLauncher.apk smart-s-launcher-3.30.241.apk
+          cp release-input/app-debug.apk SmartSLauncher-debug.apk
+          cp SmartSLauncher-debug.apk app-debug.apk
+          python3 scripts/prepare_updater_241.py
+          git archive --format=zip --output=source.zip HEAD
+          test -s source.zip
+      - name: Collect private candidate delivery artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          cp SmartSLauncher.apk SmartSLauncher-debug.apk smart-s-launcher-3.30.241.apk app-debug.apk latest-green.json source.zip candidate/
+          cp verified-apk/{apk-verification.txt,package-badging.txt,source-commit.txt} candidate/
+          (cd candidate && sha256sum *.apk source.zip latest-green.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smart-s-3.30.241-candidate
+          path: candidate
+          archive: true
+          if-no-files-found: error
+          retention-days: 90
+
+  signed-upgrade:
+    name: Signed v241 upgrade and Settings page on Android ${{ matrix.api }}
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6b0e0c64b8774eb2254323ebaaa221db03953b71
+      - uses: actions/download-artifact@v8
+        with:
+          name: smart-s-3.30.241-candidate
+          path: candidate
+      - name: Verify candidate checksums and identity
+        run: |
+          test "$(cat candidate/source-commit.txt)" = "6b0e0c64b8774eb2254323ebaaa221db03953b71"
+          (cd candidate && sha256sum -c SHA256SUMS)
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Verify signed upgrade and actual recommendations
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/verify_241_signed_upgrade.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signed-upgrade-241-api-${{ matrix.api }}
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
