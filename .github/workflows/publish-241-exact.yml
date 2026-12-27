@@ -1,0 +1,171 @@
+name: Publish exact privately delivered Smart S Launcher 3.30.241
+on:
+  push:
+    branches:
+      - publish/3.30.241-more-apps
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: smart-s-verified-publication-241
+  cancel-in-progress: false
+jobs:
+  publish:
+    name: Verify exact previously signed artifacts, then publish and refresh updater
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 6b0e0c64b8774eb2254323ebaaa221db03953b71
+      TAG: v3.30.241
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6b0e0c64b8774eb2254323ebaaa221db03953b71
+      - uses: actions/download-artifact@v8
+        with:
+          name: smart-s-3.30.241-candidate
+          path: candidate
+          run-id: 52140464996
+          github-token: ${{ github.token }}
+      - name: Confirm exact source, tested candidate and original certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(cat candidate/source-commit.txt)" = "$SOURCE_SHA"
+          (cd candidate && sha256sum -c SHA256SUMS)
+          grep -F "Signer #1 certificate SHA-256 digest: 9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53" candidate/apk-verification.txt
+          head -1 candidate/package-badging.txt | grep -F "name='com.tbzmike.smartslauncher'" | grep -F "versionCode='670'" | grep -F "versionName='3.30.241'"
+          python3 - <<'PY'
+          import json, hashlib
+          from pathlib import Path
+          candidate=Path("candidate")
+          exact={
+              "SmartSLauncher.apk":"19f60b81b3b520c2609b070c3dc2b66ecfe532cc9ef86ca38614ca1bd2fd7179",
+              "smart-s-launcher-3.30.241.apk":"19f60b81b3b520c2609b070c3dc2b66ecfe532cc9ef86ca38614ca1bd2fd7179",
+              "SmartSLauncher-debug.apk":"0cba489c85671c6365369940bb025c9617e607c7f9649a3f65e7ee98ce528721",
+              "app-debug.apk":"0cba489c85671c6365369940bb025c9617e607c7f9649a3f65e7ee98ce528721",
+              "source.zip":"5eda9550359076d3ab64494b8fc7393235c8ad1066e3362db092ba751190ada1",
+              "latest-green.json":"6187de4d8dccc4f5f80463b44ba07d79b6173910f4dccdb1f449e6089fc495a0",
+          }
+          for name, digest in exact.items():
+              assert hashlib.sha256((candidate/name).read_bytes()).hexdigest()==digest, name
+          m=json.loads((candidate/"latest-green.json").read_text())
+          assert m["version"]=="3.30.241" and m["versionCode"]==670
+          assert m["sha"]=="6b0e0c64b8774eb2254323ebaaa221db03953b71"
+          for variant,name in (("production","SmartSLauncher.apk"),("debug","SmartSLauncher-debug.apk")):
+              p=candidate/name
+              assert m[variant]["apkName"]==name and m[variant]["size"]==p.stat().st_size
+              assert m[variant]["sha256"]==exact[name]
+              assert m[variant]["apkUrl"]=="https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.241/"+name
+          print("Exact privately delivered release assets and both updater variants verified")
+          PY
+          # Verify the completed runtime jobs and isolated inherited regression rerun for this exact candidate.
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161219228084" --jq .conclusion | grep -Fx success
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161228187074" --jq .conclusion | grep -Fx success
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161228187092" --jq .conclusion | grep -Fx success
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161231096866" --jq .conclusion | grep -Fx success
+      - name: Publish precise candidate as GitHub Latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          test "$latest" = v3.30.240 || test "$latest" = "$TAG"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<'NOTES'
+          ## New: More apps by Tebza
+
+          Open Settings → More apps by Tebza to discover EdgeSwitch, Tebza IR and Tebza Toolbox, with a short description and a direct link to each official GitHub release. Nothing is fetched until you tap a recommendation. No new permissions, advertisements, pop-ups or background work.
+
+          ## Verification
+
+          - Lint, unit tests, minified debug and release compilation passed.
+          - Recommendation navigation and exact public-release browser intents passed on Android 15 and 16 emulators.
+          - Original-certificate signed upgrade from 3.30.240 and real Settings page visibility passed on Android 15 and 16 emulators.
+          - Android 16 full history/search and freeform regressions passed. Initial Android 15 runs encountered transient freeform gesture and ADB reboot failures; the exact previously released 3.30.240 baseline reproduced the ADB reboot loss. The exact 3.30.241 candidate subsequently passed the entire unmodified prior regression sequence, including all native task controls and all nine freeform gesture tests, on Android 15.
+          - No physical Android devices were tested.
+
+          Update with your existing signing edition. Download the signed production APK if you use the normal release edition.
+          NOTES
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha | grep -Fx "$SOURCE_SHA"
+          else
+            gh release create "$TAG" --latest --target "$SOURCE_SHA" --title "Smart S Launcher $TAG" --notes-file "$notes" \
+              candidate/SmartSLauncher.apk candidate/SmartSLauncher-debug.apk candidate/smart-s-launcher-3.30.241.apk candidate/app-debug.apk candidate/source.zip candidate/latest-green.json candidate/SHA256SUMS
+          fi
+      - name: Verify public stable release target, assets, and downloaded bytes independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public-verified
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > public-verified/latest-api.json
+          gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha | tee public-verified/tag-commit.txt
+          test "$(cat public-verified/tag-commit.txt)" = "$SOURCE_SHA"
+          python3 - <<'PY'
+          import json, hashlib
+          from pathlib import Path
+          r=json.loads(Path("public-verified/latest-api.json").read_text()); assert r["tag_name"]=="v3.30.241" and not r["draft"] and not r["prerelease"]
+          for name in ("SmartSLauncher.apk","SmartSLauncher-debug.apk","smart-s-launcher-3.30.241.apk","app-debug.apk","source.zip","latest-green.json","SHA256SUMS"):
+              a=next(i for i in r["assets"] if i["name"]==name)
+              p=Path("candidate")/name
+              assert a["state"]=="uploaded" and a["size"]==p.stat().st_size
+              assert a["digest"]=="sha256:"+hashlib.sha256(p.read_bytes()).hexdigest()
+              assert a["browser_download_url"]=="https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.241/"+name
+              print(a["name"], a["size"], a["digest"])
+          PY
+          for asset in SmartSLauncher.apk SmartSLauncher-debug.apk smart-s-launcher-3.30.241.apk app-debug.apk source.zip latest-green.json SHA256SUMS; do
+            curl -fsSL --retry 3 --max-time 180 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$asset" -o "public-verified/$asset"
+            cmp "candidate/$asset" "public-verified/$asset"
+          done
+          (cd public-verified && sha256sum -c SHA256SUMS) | tee public-verified/download-checks.txt
+          echo "All seven exact public assets downloaded and byte-identical to tested artifacts"
+      - name: Update existing fallback pointer after stable public validation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          PUSH_DIR="$RUNNER_TEMP/smart-s-241-updater"
+          git fetch --no-tags origin refs/heads/updater-channel
+          git worktree add --detach "$PUSH_DIR" FETCH_HEAD
+          python3 - "$PUSH_DIR/latest-green.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          m=json.loads(Path(sys.argv[1]).read_text())
+          assert m.get("versionCode") in (669,670), "Refusing to overwrite a different updater"
+          if m["versionCode"]==670:
+              assert m["sha"]=="6b0e0c64b8774eb2254323ebaaa221db03953b71"
+          PY
+          cp candidate/latest-green.json "$PUSH_DIR/"
+          cd "$PUSH_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41928282+github-actions[bot]@users.noreply.github.com"
+          git add latest-green.json
+          if ! git diff --cached --quiet; then
+            git commit -qm "Point Smart S Launcher updater to verified signed 3.30.241"
+            git push origin HEAD:refs/heads/updater-channel
+          fi
+      - name: Verify updated public fallback and latest release remain exact
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL --max-time 25 -H 'Cache-Control: no-cache' "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/updater-channel/latest-green.json?check=$(date +%s)" -o public-verified/fallback.json && cmp candidate/latest-green.json public-verified/fallback.json; then
+              gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name | grep -Fx "$TAG"
+              echo "Public updater fallback is byte-identical to the verified latest release manifest" | tee public-verified/updater-verification.txt
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Smart-S-3.30.241-publication-evidence
+          path: |
+            public-verified/latest-api.json
+            public-verified/tag-commit.txt
+            public-verified/download-checks.txt
+            public-verified/fallback.json
+            public-verified/updater-verification.txt
+          archive: true
+          if-no-files-found: ignore
