@@ -1,0 +1,52 @@
+name: Retest exact v241 candidate with unmodified v240 Android 15 regression harness
+on:
+  push:
+    branches:
+      - baseline/3.30.241-android35-isolated
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    name: Exact v241 candidate with unmodified v240 regression sequence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: a70354f328aadbd2aeed34da51c9b96312b2ea5d
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-input-241
+          path: runtime-input
+          run-id: 52137072805
+          github-token: ${{ github.token }}
+      - name: Verify candidate artifact source and original test harness
+        run: |
+          test "$(git rev-parse HEAD)" = 'a70354f328aadbd2aeed34da51c9b96312b2ea5d'
+          test "$(cat runtime-input/source-commit.txt)" = '6b0e0c64b8774eb2254323ebaaa221db03953b71'
+          (cd runtime-input && sha256sum -c SHA256SUMS)
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Check exact v241 APKs without any new-feature test state
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          script: >-
+            bash -c 'export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; history_status=0; freeform_status=0; bash scripts/verify_201_battery_stability.sh || history_status=$?; bash scripts/verify_207_freeform_geometry.sh || freeform_status=$?; echo "Candidate isolated retained regressions exit=$history_status; window continuity exit=$freeform_status"; test "$history_status" -eq 0 && test "$freeform_status" -eq 0'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: exact-241-isolated-android35-evidence
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
+

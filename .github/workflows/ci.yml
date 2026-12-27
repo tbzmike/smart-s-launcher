@@ -8,6 +8,7 @@ on:
       - '!feature/3.30.238-transition-verified-base'
       - '!feature/3.30.239-search-sidebar-autodata'
       - '!feature/3.30.240-two-stage-search'
+      - '!baseline/3.30.241-android35-isolated'
   pull_request:
     branches:
       - master
