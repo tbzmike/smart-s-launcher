@@ -1,0 +1,1 @@
+Daily background update notifications with native job recovery after a force-stopped app is reopened. Tapping a notification opens the app update panel even if Settings is already visible. Downloads remain manual unless the separate foreground automatic-download option is explicitly enabled.

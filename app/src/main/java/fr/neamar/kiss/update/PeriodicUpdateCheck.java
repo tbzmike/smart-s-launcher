@@ -15,6 +15,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import androidx.core.app.ActivityCompat;
@@ -36,6 +38,7 @@ public final class PeriodicUpdateCheck {
     private static final String PERMISSION_ASKED = "update_notification_permission_asked";
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
     private static final long FLEX_MS = 3L * 60 * 60 * 1000;
+    private static boolean startupRepairQueued;
 
     private PeriodicUpdateCheck() {}
 
@@ -49,6 +52,27 @@ public final class PeriodicUpdateCheck {
         String notified = privatePrefs(context).getString(LAST_NOTIFIED, "");
         if (AppUpdater.compareVersions(BuildConfig.VERSION_NAME, notified) >= 0) {
             cancelNotification(context);
+        }
+    }
+
+    /** Android can still be clearing a force-stopped package's jobs at process creation.
+     * Reconcile from the visible activity as well, and check once more after startup.
+     * This is one bounded check per process, not a background timer or a network request.
+     */
+    public static void reconcileFromForeground(Activity activity) {
+        Context app = activity.getApplicationContext();
+        reconcileSafely(app);
+        if (!startupRepairQueued) {
+            startupRepairQueued = true;
+            new Handler(Looper.getMainLooper()).postDelayed(() -> reconcileSafely(app), 2_000L);
+        }
+    }
+
+    private static void reconcileSafely(Context context) {
+        try {
+            setEnabled(context, enabled(context));
+        } catch (RuntimeException error) {
+            fr.neamar.kiss.utils.Log.w("PeriodicUpdateCheck", "Could not reconcile the update job", error);
         }
     }
 
@@ -74,7 +98,9 @@ public final class PeriodicUpdateCheck {
         } else {
             builder.setPeriodic(DAY_MS);
         }
-        scheduler.schedule(builder.build());
+        if (scheduler.schedule(builder.build()) != JobScheduler.RESULT_SUCCESS) {
+            fr.neamar.kiss.utils.Log.w("PeriodicUpdateCheck", "Android declined the update job; foreground recovery will reconcile it.");
+        }
     }
 
     public static void maybeRequestPermission(Activity activity) {

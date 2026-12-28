@@ -728,6 +728,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface, K
         }
 
         super.onResume();
+        fr.neamar.kiss.update.PeriodicUpdateCheck.reconcileFromForeground(this);
         fr.neamar.kiss.update.PeriodicUpdateCheck.maybeRequestPermission(this);
         AppUpdater.maybeForegroundAutoDownload(this);
         // Restore data on HOME immediately even if Android killed the launcher process

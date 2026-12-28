@@ -10,6 +10,7 @@ on:
       - '!feature/3.30.240-two-stage-search'
       - '!candidate/3.30.241-more-apps'
       - '!candidate/3.30.242-update-notifications'
+      - '!candidate/3.30.243-update-notification-recovery'
   pull_request:
     branches:
       - master

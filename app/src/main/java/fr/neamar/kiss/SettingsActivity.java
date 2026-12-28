@@ -52,6 +52,7 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
 
     private boolean requireFullRestart = false;
     private boolean suppressSearchCallback = false;
+    private boolean pendingOpenUpdates;
     private SharedPreferences prefs;
     private SystemUiVisibilityHelper systemUiVisibilityHelper;
     private SearchView settingsSearchView;
@@ -81,18 +82,57 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
         Fragment fragment = getSupportFragmentManager().findFragmentByTag(ARG_SHOW_FRAGMENT);
         boolean openUpdates = getIntent().getBooleanExtra(EXTRA_OPEN_APP_UPDATES, false);
         if (openUpdates) {
-            fragment = new SettingsFragment();
-            Bundle args = new Bundle();
-            args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "advanced");
-            fragment.setArguments(args);
+            getIntent().removeExtra(EXTRA_OPEN_APP_UPDATES);
+            fragment = appUpdateSettingsFragment();
         } else if (fragment == null) fragment = new SettingsFragment();
         getSupportFragmentManager().beginTransaction()
                 .replace(R.id.content_container, fragment, ARG_SHOW_FRAGMENT)
                 .commit();
-        if (openUpdates) {
-            getSupportFragmentManager().executePendingTransactions();
-            PreferenceFragmentCompat updates = (PreferenceFragmentCompat) fragment;
+        if (openUpdates) scrollToAppUpdates((PreferenceFragmentCompat) fragment);
+    }
+
+    private static SettingsFragment appUpdateSettingsFragment() {
+        SettingsFragment fragment = new SettingsFragment();
+        Bundle args = new Bundle();
+        args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "advanced");
+        fragment.setArguments(args);
+        return fragment;
+    }
+
+    private void scrollToAppUpdates(PreferenceFragmentCompat updates) {
+        getSupportFragmentManager().executePendingTransactions();
+        if (updates.getView() != null) {
             updates.getListView().post(() -> updates.scrollToPreference("smart-check-for-update"));
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_OPEN_APP_UPDATES, false)) {
+            intent.removeExtra(EXTRA_OPEN_APP_UPDATES);
+            pendingOpenUpdates = true;
+        }
+        setIntent(intent);
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        fr.neamar.kiss.update.PeriodicUpdateCheck.reconcileFromForeground(this);
+        if (pendingOpenUpdates) {
+            pendingOpenUpdates = false;
+            if (settingsSearchView != null) {
+                suppressSearchCallback = true;
+                settingsSearchView.setQuery("", false);
+                settingsSearchView.clearFocus();
+                suppressSearchCallback = false;
+            }
+            getSupportFragmentManager().popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+            SettingsFragment fragment = appUpdateSettingsFragment();
+            getSupportFragmentManager().beginTransaction()
+                    .replace(R.id.content_container, fragment, ARG_SHOW_FRAGMENT).commit();
+            scrollToAppUpdates(fragment);
         }
     }
 
