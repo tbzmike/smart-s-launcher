@@ -57,6 +57,7 @@ import fr.neamar.kiss.searcher.SemanticHnswIndex;
 import fr.neamar.kiss.ui.BuiltInKeyboardSizing;
 import fr.neamar.kiss.ui.SearchEditText;
 import fr.neamar.kiss.update.AppUpdater;
+import fr.neamar.kiss.update.PeriodicUpdateCheck;
 import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.LauncherCrashJournal;
@@ -324,11 +325,37 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         category.addPreference(check);
 
         SwitchPreference automatic = new SwitchPreference(requireContext());
-        automatic.setKey(AppUpdater.PREF_AUTO_UPDATE);
+        automatic.setKey(PeriodicUpdateCheck.PREF_ENABLED);
         automatic.setTitle("Automatic update checks");
-        automatic.setSummary("Check GitHub once per day and download only a newer verified, signed production release.");
-        automatic.setDefaultValue(false);
+        automatic.setSummary("Check once a day when connected and notify only when a newer stable version is available. No automatic downloads.");
+        automatic.setDefaultValue(true);
+        automatic.setOnPreferenceChangeListener((preference, newValue) -> {
+            PeriodicUpdateCheck.setEnabled(requireContext(), Boolean.TRUE.equals(newValue));
+            if (Boolean.TRUE.equals(newValue)) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (isAdded()) PeriodicUpdateCheck.maybeRequestPermission(requireActivity());
+                });
+            }
+            return true;
+        });
         category.addPreference(automatic);
+
+        Preference notifications = new Preference(requireContext());
+        notifications.setKey("smart-update-notification-access");
+        notifications.setTitle("Update notification permission");
+        notifications.setSummary("Allow update notifications in Android settings.");
+        notifications.setOnPreferenceClickListener(preference -> {
+            PeriodicUpdateCheck.openNotificationSettings(requireActivity());
+            return true;
+        });
+        category.addPreference(notifications);
+
+        SwitchPreference autoDownload = new SwitchPreference(requireContext());
+        autoDownload.setKey(AppUpdater.PREF_AUTO_DOWNLOAD);
+        autoDownload.setTitle("Automatically download updates while launcher is open");
+        autoDownload.setSummary("Optional existing behavior. Only checks when the launcher is visibly opened. Android still asks before installation.");
+        autoDownload.setDefaultValue(false);
+        category.addPreference(autoDownload);
 
         Preference install = new Preference(requireContext());
         install.setKey("smart-install-downloaded-update");

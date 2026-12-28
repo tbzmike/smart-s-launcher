@@ -1,0 +1,1 @@
+Daily Android-scheduled update notifications when a newer stable release is available. Periodic checks never download APKs and use no resident service or background timer. Manual updates and the separate optional foreground automatic download remain available.

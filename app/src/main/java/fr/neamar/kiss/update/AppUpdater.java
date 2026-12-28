@@ -40,8 +40,8 @@ import fr.neamar.kiss.BuildConfig;
  * and verify package/signing/version again before Android is allowed to install the download.
  */
 public final class AppUpdater {
-    public static final String PREF_AUTO_UPDATE = "smart-auto-update";
-
+    // Preserve the old explicit automatic-download preference independently of notifications.
+    public static final String PREF_AUTO_DOWNLOAD = "smart-auto-update";
     static final String PREFS_NAME = "smart_s_app_update";
     private static final String PREF_LAST_CHECK_MS = "smart-update-last-check-ms";
     private static final long AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
@@ -174,17 +174,19 @@ public final class AppUpdater {
         Context app = context.getApplicationContext();
         reconcileInstalledUpdate(app);
 
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
-        if (!prefs.getBoolean(PREF_AUTO_UPDATE, false)) return;
+        PeriodicUpdateCheck.reconcile(app);
+    }
 
+    /** Legacy opt-in automatic downloads only run after a visible launcher resume. */
+    public static void maybeForegroundAutoDownload(Activity activity) {
+        Context app = activity.getApplicationContext();
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
+        if (!prefs.getBoolean(PREF_AUTO_DOWNLOAD, false)) return;
         long now = System.currentTimeMillis();
-        long lastCheck = prefs.getLong(PREF_LAST_CHECK_MS, 0L);
-        if (now - lastCheck < AUTO_CHECK_INTERVAL_MS) {
-            resumePendingDownload(app);
-            return;
-        }
+        long last = prefs.getLong(PREF_LAST_CHECK_MS, 0L);
+        if (now >= last && now - last < AUTO_CHECK_INTERVAL_MS) return;
         prefs.edit().putLong(PREF_LAST_CHECK_MS, now).apply();
-        checkForUpdates(app, false);
+        checkForUpdates(activity, false);
     }
 
     public static void checkForUpdates(Context context, boolean userInitiated) {
@@ -277,11 +279,16 @@ public final class AppUpdater {
 
                 if (userInitiated && activity != null) {
                     mainHandler().post(() -> showUpdateDialog(activity, available));
-                } else if (userInitiated) {
-                    startDownload(app);
-                } else if (PreferenceManager.getDefaultSharedPreferences(app)
-                        .getBoolean(PREF_AUTO_UPDATE, false)) {
-                    startDownload(app);
+                } else if (!userInitiated && activity != null) {
+                    // This path is the existing opt-in foreground download only. The periodic job
+                    // never calls checkForUpdates and cannot trigger a download.
+                    mainHandler().post(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()
+                                && PreferenceManager.getDefaultSharedPreferences(app)
+                                    .getBoolean(PREF_AUTO_DOWNLOAD, false)) {
+                            startDownload(app);
+                        }
+                    });
                 }
             } catch (Throwable t) {
                 if (CHECK_GENERATION.get() != generation) return;
@@ -484,7 +491,7 @@ public final class AppUpdater {
         }
     }
 
-    private static ReleaseAsset fetchLatestRelease() throws Exception {
+    static ReleaseAsset fetchLatestRelease() throws Exception {
         Exception primaryFailure = null;
         ReleaseAsset primary = null;
         try {

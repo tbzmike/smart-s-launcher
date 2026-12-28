@@ -17,6 +17,7 @@ import fr.neamar.kiss.preference.UiEditLock;
 import fr.neamar.kiss.preference.UiLivePreviewPreference;
 import fr.neamar.kiss.ui.SmartTextAppearance;
 import fr.neamar.kiss.update.AppUpdater;
+import fr.neamar.kiss.update.PeriodicUpdateCheck;
 
 /**
  * Adds Smart S configuration entries to the relevant existing KISS settings category.
@@ -255,7 +256,7 @@ public class SmartCategorySettingsFragment extends SettingsFragment {
     }
 
     private void addUpdatePreferences() {
-        if (findPreference("smart-update-category") != null) return;
+        if (findPreference("smart-update-category") != null || findPreference("smart-app-update-category") != null) return;
 
         PreferenceCategory category = new PreferenceCategory(requireContext());
         category.setKey("smart-update-category");
@@ -263,18 +264,44 @@ public class SmartCategorySettingsFragment extends SettingsFragment {
         getPreferenceScreen().addPreference(category);
 
         SwitchPreference automatic = new SwitchPreference(requireContext());
-        automatic.setKey(AppUpdater.PREF_AUTO_UPDATE);
-        automatic.setTitle("Automatic updates");
-        automatic.setSummary("Automatically check GitHub Releases and download a newer compatible APK. Android will still ask you to approve installation.");
-        automatic.setDefaultValue(false);
+        automatic.setKey(PeriodicUpdateCheck.PREF_ENABLED);
+        automatic.setTitle("Automatic update checks");
+        automatic.setSummary("Check once a day when connected and notify only when a newer stable version is available. No automatic downloads.");
+        automatic.setDefaultValue(true);
+        automatic.setOnPreferenceChangeListener((preference, newValue) -> {
+            PeriodicUpdateCheck.setEnabled(requireContext(), Boolean.TRUE.equals(newValue));
+            if (Boolean.TRUE.equals(newValue)) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (isAdded()) PeriodicUpdateCheck.maybeRequestPermission(requireActivity());
+                });
+            }
+            return true;
+        });
         category.addPreference(automatic);
+
+        Preference notifications = new Preference(requireContext());
+        notifications.setKey("smart-update-notification-access");
+        notifications.setTitle("Update notification permission");
+        notifications.setSummary("Allow update notifications in Android settings.");
+        notifications.setOnPreferenceClickListener(preference -> {
+            PeriodicUpdateCheck.openNotificationSettings(requireActivity());
+            return true;
+        });
+        category.addPreference(notifications);
+
+        SwitchPreference autoDownload = new SwitchPreference(requireContext());
+        autoDownload.setKey(AppUpdater.PREF_AUTO_DOWNLOAD);
+        autoDownload.setTitle("Automatically download updates while launcher is open");
+        autoDownload.setSummary("Optional existing behavior. Only checks when the launcher is visibly opened. Android still asks before installation.");
+        autoDownload.setDefaultValue(false);
+        category.addPreference(autoDownload);
 
         Preference manual = new Preference(requireContext());
         manual.setKey("smart-check-for-updates-now");
         manual.setTitle("Check for updates now");
         manual.setSummary("Manually check the latest Smart S Launcher GitHub release");
         manual.setOnPreferenceClickListener(preference -> {
-            AppUpdater.checkForUpdates(requireContext(), true);
+            AppUpdater.checkForUpdates(requireActivity(), true);
             return true;
         });
         category.addPreference(manual);

@@ -99,6 +99,26 @@ class AppUpdaterTest {
     }
 
     @Test
+    void onlyStrictlyNewStableVersionsNotifyAndDoNotRepeat() {
+        assertTrue(PeriodicUpdateCheck.shouldNotify("3.30.243", "3.30.242", ""));
+        assertTrue(PeriodicUpdateCheck.shouldNotify("3.31.0", "3.30.242", "3.30.243"));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("3.30.242", "3.30.242", ""));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("3.30.241", "3.30.242", ""));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("3.30.243", "3.30.242", "3.30.243"));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("3.30.243-beta", "3.30.242", ""));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("", "3.30.242", ""));
+        org.junit.jupiter.api.Assertions.assertFalse(PeriodicUpdateCheck.shouldNotify("3.30.243", "3.30.242", "3.31.0"));
+    }
+
+    @Test
+    void refusesDraftAndPrereleaseMetadata() {
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> AppUpdater.parseGitHubLatestRelease("{\"draft\":true,\"assets\":[]}", false));
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> AppUpdater.parseGitHubLatestRelease("{\"prerelease\":true,\"assets\":[]}", false));
+    }
+
+    @Test
     void computesDeterministicSha256(@TempDir Path tempDir) throws Exception {
         Path file = tempDir.resolve("release.apk");
         Files.write(file, "Smart S Launcher".getBytes(StandardCharsets.UTF_8));

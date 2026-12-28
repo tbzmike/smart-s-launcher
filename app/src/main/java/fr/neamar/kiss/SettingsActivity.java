@@ -37,6 +37,7 @@ import fr.neamar.kiss.utils.SystemUiVisibilityHelper;
 public class SettingsActivity extends AppCompatActivity implements SharedPreferences.OnSharedPreferenceChangeListener, PreferenceFragmentCompat.OnPreferenceStartScreenCallback, FragmentManager.OnBackStackChangedListener, PreferenceFragmentCompat.OnPreferenceStartFragmentCallback {
     private static final String TAG = SettingsActivity.class.getSimpleName();
     public static final String ARG_SHOW_FRAGMENT = "show_fragment";
+    public static final String EXTRA_OPEN_APP_UPDATES = "open_app_updates";
     private static final int MENU_APP_USAGE_TIMELINE = 0x535501;
     private static final int MENU_APP_USAGE_TOGGLE = 0x535502;
     private static final int MENU_SETTINGS_SEARCH = 0x535503;
@@ -78,10 +79,21 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
 
         getSupportFragmentManager().addOnBackStackChangedListener(this);
         Fragment fragment = getSupportFragmentManager().findFragmentByTag(ARG_SHOW_FRAGMENT);
-        if (fragment == null) fragment = new SettingsFragment();
+        boolean openUpdates = getIntent().getBooleanExtra(EXTRA_OPEN_APP_UPDATES, false);
+        if (openUpdates) {
+            fragment = new SettingsFragment();
+            Bundle args = new Bundle();
+            args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "advanced");
+            fragment.setArguments(args);
+        } else if (fragment == null) fragment = new SettingsFragment();
         getSupportFragmentManager().beginTransaction()
                 .replace(R.id.content_container, fragment, ARG_SHOW_FRAGMENT)
                 .commit();
+        if (openUpdates) {
+            getSupportFragmentManager().executePendingTransactions();
+            PreferenceFragmentCompat updates = (PreferenceFragmentCompat) fragment;
+            updates.getListView().post(() -> updates.scrollToPreference("smart-check-for-update"));
+        }
     }
 
     @Override

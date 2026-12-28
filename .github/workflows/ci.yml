@@ -9,6 +9,7 @@ on:
       - '!feature/3.30.239-search-sidebar-autodata'
       - '!feature/3.30.240-two-stage-search'
       - '!candidate/3.30.241-more-apps'
+      - '!candidate/3.30.242-update-notifications'
   pull_request:
     branches:
       - master
