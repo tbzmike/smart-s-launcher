@@ -95,6 +95,7 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
         SettingsFragment fragment = new SettingsFragment();
         Bundle args = new Bundle();
         args.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, "advanced");
+        args.putBoolean(SettingsFragment.ARG_APP_UPDATES_ONLY, true);
         fragment.setArguments(args);
         return fragment;
     }
@@ -114,13 +115,18 @@ public class SettingsActivity extends AppCompatActivity implements SharedPrefere
             pendingOpenUpdates = true;
         }
         setIntent(intent);
+        if (!getSupportFragmentManager().isStateSaved()) openPendingAppUpdates();
     }
 
     @Override
     protected void onPostResume() {
         super.onPostResume();
         fr.neamar.kiss.update.PeriodicUpdateCheck.reconcileFromForeground(this);
-        if (pendingOpenUpdates) {
+        openPendingAppUpdates();
+    }
+
+    private void openPendingAppUpdates() {
+        if (pendingOpenUpdates && !getSupportFragmentManager().isStateSaved()) {
             pendingOpenUpdates = false;
             if (settingsSearchView != null) {
                 suppressSearchCallback = true;

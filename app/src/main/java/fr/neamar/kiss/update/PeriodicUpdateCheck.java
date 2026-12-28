@@ -138,6 +138,12 @@ public final class PeriodicUpdateCheck {
         return context.getSharedPreferences(AppUpdater.PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    /** Describes the last detected release when opening the dedicated notification page. */
+    public static String lastNotifiedNewerVersion(Context context) {
+        String latest = privatePrefs(context).getString(LAST_NOTIFIED, "");
+        return shouldNotify(latest, BuildConfig.VERSION_NAME, "") ? latest : "";
+    }
+
     /** Metadata-only evaluation, invoked after cancellation/permission checks. */
     static boolean shouldNotify(String latest, String installed, String notified) {
         return latest != null && latest.matches("[0-9]+[.][0-9]+[.][0-9]+")

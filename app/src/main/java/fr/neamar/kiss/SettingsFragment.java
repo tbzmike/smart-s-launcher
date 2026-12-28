@@ -22,6 +22,7 @@ import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceGroup;
 import androidx.preference.PreferenceManager;
+import androidx.preference.PreferenceScreen;
 import androidx.preference.SeekBarPreference;
 import androidx.preference.SwitchPreference;
 
@@ -66,6 +67,7 @@ import fr.neamar.kiss.utils.ShortcutUtil;
 
 public class SettingsFragment extends PreferenceFragmentCompat implements SharedPreferences.OnSharedPreferenceChangeListener, PreferenceFragmentCompat.OnPreferenceDisplayDialogCallback {
     private static final String TAG = SettingsFragment.class.getSimpleName();
+    static final String ARG_APP_UPDATES_ONLY = "app_updates_only";
     private static final int REQUEST_CALL_SCREENING_APP = 1;
     private static final String DIALOG_FRAGMENT_TAG = "androidx.preference.PreferenceFragment.DIALOG";
     private static final String PREF_CHOOSE_SYSTEM_KEYBOARD = "choose-system-keyboard";
@@ -87,6 +89,22 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
         prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
+        if (getArguments() != null && getArguments().getBoolean(ARG_APP_UPDATES_ONLY, false)) {
+            // This is the same updater preference group, rendered as a focused notification
+            // destination rather than making the user scroll through unrelated Advanced settings.
+            PreferenceScreen page = getPreferenceManager().createPreferenceScreen(requireContext());
+            page.setTitle("App updates");
+            page.setKey("smart-app-update-panel");
+            setPreferenceScreen(page);
+            addAppUpdatePreferences("advanced");
+            Preference check = findPreference("smart-check-for-update");
+            String found = PeriodicUpdateCheck.lastNotifiedNewerVersion(requireContext());
+            if (check != null && !found.isEmpty()) {
+                check.setSummary("Version " + found + " was detected. Tap to check and download the latest verified release.");
+            }
+            permissionManager = new Permission(getActivity());
+            return;
+        }
 
         setPreferencesFromResource(R.xml.preferences, rootKey);
         bindMoreApps(rootKey);
