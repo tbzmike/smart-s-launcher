@@ -13,6 +13,8 @@ on:
       - '!candidate/3.30.243-update-notification-recovery'
       - '!verify/3.30.243-notification-entry'
       - '!candidate/3.30.244-update-panel'
+      - '!verify/3.30.244-reboot'
+      - '!publish/3.30.244-update-panel'
   pull_request:
     branches:
       - master

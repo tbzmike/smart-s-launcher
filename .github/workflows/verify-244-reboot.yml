@@ -1,0 +1,58 @@
+name: Verify unchanged 3.30.244 candidate across reboot
+on:
+  push:
+    branches:
+      - verify/3.30.244-reboot
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-upgrade:
+    name: Exact 244 signed persisted reboot on Android ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: smart-s-3.30.244-candidate
+          run-id: 52269916482
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v8
+        if: matrix.api == 36
+        with:
+          name: Smart-S-Launcher-3.30.242-signed
+          run-id: 52261575573
+          github-token: ${{ github.token }}
+          path: prior-candidate
+      - name: Verify candidate checksums and identity
+        run: |
+          test "$(cat candidate/source-commit.txt)" = "3d35ed91be3f89ea2130c5274ab93415550ab3b8"
+          (cd candidate && sha256sum -c SHA256SUMS)
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Verify signed upgrade and actual recommendations
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/verify_244_reboot.sh ${{ matrix.api }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signed-upgrade-244-api-${{ matrix.api }}
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
