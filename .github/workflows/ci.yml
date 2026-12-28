@@ -11,6 +11,7 @@ on:
       - '!candidate/3.30.241-more-apps'
       - '!candidate/3.30.242-update-notifications'
       - '!candidate/3.30.243-update-notification-recovery'
+      - '!verify/3.30.243-notification-entry'
   pull_request:
     branches:
       - master

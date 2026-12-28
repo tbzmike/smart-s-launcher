@@ -1,0 +1,62 @@
+name: Verify exact signed 3.30.243 notification entry and reboot
+on:
+  push:
+    branches:
+      - verify/3.30.243-notification-entry
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed:
+    name: Exact signed notification flags, upgrade and reboot Android ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: 52266356425
+          github-token: ${{ github.token }}
+          name: smart-s-3.30.243-candidate
+          path: candidate
+      - uses: actions/download-artifact@v8
+        if: matrix.api == 36
+        with:
+          name: Smart-S-Launcher-3.30.242-signed
+          run-id: 52261575573
+          github-token: ${{ github.token }}
+          path: prior-candidate
+      - name: Verify original candidate identity and digests
+        run: |
+          set -euo pipefail
+          test "$(cat candidate/source-commit.txt)" = 47ec3f9b250d8996b893844384c1e494af26d381
+          (cd candidate && sha256sum -c SHA256SUMS)
+          echo "c13d1cdfced0bf262917addf8f003ce6601da8387279c539305019e2211567f9  candidate/SmartSLauncher.apk" | sha256sum -c -
+          echo "88f472bae0c3cdd597fe38cdb9b6ba5ad2e0c21e5f5300bbc3bbf5a3214f6d42  candidate/source.zip" | sha256sum -c -
+          grep -F 'Signer #1 certificate SHA-256 digest: 9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53' candidate/apk-verification.txt
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Verify exact real update PendingIntent flags and persisted scheduler
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/verify_243_exact_notification_entry.sh ${{ matrix.api }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: exact-notification-243-api-${{ matrix.api }}
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
