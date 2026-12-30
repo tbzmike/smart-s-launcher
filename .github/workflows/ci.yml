@@ -14,6 +14,7 @@ on:
       - '!verify/3.30.243-notification-entry'
       - '!candidate/3.30.244-update-panel'
       - '!candidate/3.30.245-search-sidebar'
+      - '!verify/3.30.245-signed-recall'
   pull_request:
     branches:
       - master

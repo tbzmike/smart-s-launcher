@@ -1,0 +1,64 @@
+name: Compare exact signed Smart S 3.30.244 and 3.30.245 recall
+on:
+  push:
+    branches: [verify/3.30.245-signed-recall]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: signed-recall-245-comparison
+  cancel-in-progress: true
+jobs:
+  signed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Smart-S-Launcher-3.30.245-signed
+          run-id: 52765646851
+          github-token: ${{ github.token }}
+          path: signed-candidate
+      - name: Verify exact signed baseline and candidate assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 --max-time 120 https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.244/SmartSLauncher.apk -o baseline.apk
+          echo "2af67732a00c4503380e95f4c2d5e456d3ddac860a848b95ae942593b4d61572  baseline.apk" | sha256sum -c -
+          test "$(cat signed-candidate/source-commit.txt)" = "02a16e06a5d5f9e2f2665caa0b454c57c7bee7a6"
+          (cd signed-candidate && sha256sum -c SmartSLauncher.sha256)
+          SDK="$ANDROID_HOME/build-tools/34.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+          for apk in baseline.apk signed-candidate/SmartSLauncher.apk; do
+            "$SDK/apksigner" verify --print-certs "$apk" | grep -F 'Signer #1 certificate SHA-256 digest: 9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53'
+          done
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Real signed launcher typed recall and window limits
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          BASELINE_APK: baseline.apk
+          CANDIDATE_APK: signed-candidate/SmartSLauncher.apk
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 scripts/verify_245_real_signed_recall.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signed-recall-comparison-${{ matrix.api }}
+          path: signed-recall-evidence
+          archive: true
+          if-no-files-found: ignore
