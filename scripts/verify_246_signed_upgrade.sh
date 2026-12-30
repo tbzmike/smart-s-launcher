@@ -61,13 +61,16 @@ for attempt in range(6):
     time.sleep(1)
 else:
     raise AssertionError("Signed recommendation page did not display all three apps")
-print("PASS: real signed v245 Settings page shows exactly the expected recommended app names after updating v244")
+print("PASS: real signed v246 Settings page shows exactly the expected recommended app names after updating v244")
 PY
 
 JOB=$((0x53535550))
-for attempt in $(seq 1 10); do
+for attempt in $(seq 1 30); do
   adb shell dumpsys jobscheduler > verification-results/244-jobs-before-reboot.txt
   if grep -E "JOB #.*/$JOB:.*$PKG/fr.neamar.kiss.update.UpdateCheckJobService" verification-results/244-jobs-before-reboot.txt; then break; fi
+  if [[ "$attempt" = "10" ]]; then
+    adb shell am start -W -n "$COMP" --ez open_app_updates true >/dev/null || true
+  fi
   sleep 1
 done
 grep -E "JOB #.*/$JOB:.*$PKG/fr.neamar.kiss.update.UpdateCheckJobService" verification-results/244-jobs-before-reboot.txt

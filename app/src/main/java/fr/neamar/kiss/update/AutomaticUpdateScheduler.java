@@ -209,9 +209,11 @@ public final class AutomaticUpdateScheduler {
             if (scheduler != null) scheduler.cancel(DOWNLOAD_JOB_ID);
             if (announce && wasPending) {
                 AppUpdater.UpdateState current = AppUpdater.current(context);
-                AppUpdater.updateFromService(context, current.withTransfer(AppUpdater.Phase.AVAILABLE,
+                AppUpdater.UpdateState paused = current.withTransfer(AppUpdater.Phase.AVAILABLE,
                         "Automatic download paused. Manual download remains available.",
-                        partialFile(context).length(), 0L), true);
+                        partialFile(context).length(), 0L);
+                AppUpdater.updateFromService(context, paused, true);
+                AutomaticUpdateDownloadService.notifyProgress(context, paused);
             }
         }
     }

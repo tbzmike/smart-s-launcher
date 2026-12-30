@@ -44,13 +44,50 @@ public class AutomaticUpdateDownloadTest {
                 "https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.247/SmartSLauncher-debug.apk",
                 fixture.length(),sha,"");
         AtomicInteger requests=new AtomicInteger();
+        java.util.concurrent.CountDownLatch permitFirstRequest=new java.util.concurrent.CountDownLatch(1);
+        final long interruptAt=128*1024;
         AutomaticUpdateTransport.testRelease=asset;
         AutomaticUpdateTransport.fixture = (url) -> new HttpURLConnection(new URL(url)) {
             @Override public void connect() {}
             @Override public void disconnect() {}
             @Override public boolean usingProxy(){return false;}
-            @Override public int getResponseCode() { requests.incrementAndGet(); return 200; }
-            @Override public InputStream getInputStream() throws IOException {return new FileInputStream(fixture);}
+            private int attempt;
+            private long resume;
+            @Override public int getResponseCode() throws IOException {
+                attempt=requests.incrementAndGet();
+                if (attempt==1) {
+                    try {
+                        if (!permitFirstRequest.await(15, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("fixture timeout");
+                    } catch (InterruptedException error) { throw new IOException(error); }
+                    return 200;
+                }
+                String range=getRequestProperty("Range");
+                if (attempt==2) {
+                    assertEquals("bytes="+interruptAt+"-",range);
+                    resume=interruptAt;
+                    return 206;
+                }
+                return 200;
+            }
+            @Override public String getHeaderField(String name) {
+                if ("Content-Range".equalsIgnoreCase(name) && attempt==2)
+                    return "bytes "+resume+"-"+(fixture.length()-1)+"/"+fixture.length();
+                return null;
+            }
+            @Override public InputStream getInputStream() throws IOException {
+                FileInputStream file=new FileInputStream(fixture);
+                if (resume>0) file.getChannel().position(resume);
+                if (attempt!=1) return file;
+                return new FilterInputStream(file) {
+                    long bytes;
+                    @Override public int read(byte[] buffer,int offset,int length) throws IOException {
+                        if (bytes>=interruptAt) throw new IOException("fixture network interruption");
+                        int n=super.read(buffer,offset,(int)Math.min(length,interruptAt-bytes));
+                        if(n>0) bytes+=n;
+                        return n;
+                    }
+                };
+            }
         };
         try {
             options.edit().putBoolean(AppUpdater.PREF_AUTO_DOWNLOAD,false).commit();
@@ -71,16 +108,22 @@ public class AutomaticUpdateDownloadTest {
                 if (job==null && AppUpdater.current(c).phase==AppUpdater.Phase.READY_TO_INSTALL) break;
                 Thread.sleep(100);
             }
-            if (job!=null) {
-                assertTrue(job.isPersisted());
-                assertTrue(job.getRequiredNetwork().hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
-                shell("cmd jobscheduler run -f "+c.getPackageName()+" "+AutomaticUpdateScheduler.DOWNLOAD_JOB_ID);
-            }
+            assertNotNull("Periodic metadata did not queue a persisted download",job);
+            assertTrue(job.isPersisted());
+            assertTrue(job.getRequiredNetwork().hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            permitFirstRequest.countDown();
+            shell("cmd jobscheduler run -f "+c.getPackageName()+" "+AutomaticUpdateScheduler.DOWNLOAD_JOB_ID);
+            end=System.currentTimeMillis()+25000;
+            while(System.currentTimeMillis()<end && (AppUpdater.current(c).phase!=AppUpdater.Phase.PAUSED_SYSTEM
+                    || AutomaticUpdateScheduler.running())) Thread.sleep(100);
+            assertEquals(AppUpdater.Phase.PAUSED_SYSTEM,AppUpdater.current(c).phase);
+            assertEquals(interruptAt,AutomaticUpdateScheduler.partialFile(c).length());
+            shell("cmd jobscheduler run -f "+c.getPackageName()+" "+AutomaticUpdateScheduler.DOWNLOAD_JOB_ID);
             end=System.currentTimeMillis()+90000;
             while(System.currentTimeMillis()<end && AppUpdater.current(c).phase!=AppUpdater.Phase.READY_TO_INSTALL) Thread.sleep(200);
             AppUpdater.UpdateState state=AppUpdater.current(c);
             assertEquals(state.message,AppUpdater.Phase.READY_TO_INSTALL,state.phase);
-            assertTrue(requests.get()>0);
+            assertEquals(2,requests.get());
             assertEquals(676,state.candidateVersionCode);
             assertEquals("3.30.247",state.candidateVersionName);
             assertEquals(sha,AppUpdater.sha256Of(UpdateInstaller.finalApk(c)));
@@ -88,6 +131,9 @@ public class AutomaticUpdateDownloadTest {
             assertEquals(675,c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionCode);
             assertEquals("application/vnd.android.package-archive",UpdateInstaller.installIntent(c).getType());
             assertNotNull(UpdateInstaller.installIntent(c).resolveActivity(c.getPackageManager()));
+            end=System.currentTimeMillis()+10000;
+            while (AutomaticUpdateScheduler.running() && System.currentTimeMillis()<end) Thread.sleep(50);
+            assertFalse(AutomaticUpdateScheduler.running());
             // Wrong checksum must never leave a ready APK.
             AppUpdater.clearDownloadedFiles(c);
             history.edit().clear().commit();
@@ -99,6 +145,7 @@ public class AutomaticUpdateDownloadTest {
             assertEquals(AppUpdater.Phase.ERROR,AppUpdater.current(c).phase);
             assertFalse(UpdateInstaller.finalApk(c).exists());
         } finally {
+            permitFirstRequest.countDown();
             AutomaticUpdateTransport.fixture=null;
             AutomaticUpdateTransport.testRelease=null;
             AutomaticUpdateScheduler.cancelQueued(c,false);

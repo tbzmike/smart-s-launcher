@@ -1,0 +1,1 @@
+Automatically download verified stable updates over unmetered connections in the background, with progress/cancel and Android installation confirmation. Existing opt-outs and manual downloads remain. Faster saved-history and deep lexical ranking preserve exact result ordering and limits. Floating-sidebar icons load asynchronously, with bounded cache and cancellation on close.

@@ -193,22 +193,25 @@ public final class AppUpdater {
         final Context app = context.getApplicationContext();
         final Activity activity = context instanceof Activity ? (Activity) context : null;
         final long generation;
+        final UpdateState prior;
         synchronized (AutomaticUpdateScheduler.LOCK) {
-        if (AutomaticUpdateScheduler.running() || AutomaticUpdateScheduler.manualInProgress()) {
-            if (userInitiated) postToast(app, currentStatus(app));
-            return;
-        }
-        if (AutomaticUpdateScheduler.pending(app)) {
-            if (!userInitiated) return;
-            AutomaticUpdateScheduler.cancelQueued(app, false);
-        }
-        generation = CHECK_GENERATION.incrementAndGet();
-
-        setState(app, new UpdateState(
-                Phase.CHECKING,
-                "Checking the latest successful Smart S Launcher release…",
-                0L, 0L, 0L, "", "", "", "", "", 0L));
-
+            if (AutomaticUpdateScheduler.running() || AutomaticUpdateScheduler.manualInProgress()) {
+                if (userInitiated) postToast(app, currentStatus(app));
+                return;
+            }
+            if (AutomaticUpdateScheduler.pending(app)) {
+                if (userInitiated && activity != null) {
+                    UpdateState queued = current(app);
+                    mainHandler().post(() -> showUpdateDialog(activity, queued));
+                }
+                return;
+            }
+            generation = CHECK_GENERATION.incrementAndGet();
+            prior = current(app);
+            setState(app, new UpdateState(
+                    Phase.CHECKING,
+                    "Checking the latest successful Smart S Launcher release…",
+                    0L, 0L, 0L, "", "", "", "", "", 0L));
         }
 
         WATCHDOG.schedule(() -> {
@@ -236,7 +239,7 @@ public final class AppUpdater {
                     return;
                 }
 
-                UpdateState previous = current(app);
+                UpdateState previous = prior;
                 if (!previous.expectedSha256.isEmpty()
                         && !previous.expectedSha256.equalsIgnoreCase(release.sha256)) {
                     clearDownloadedFiles(app);
@@ -386,6 +389,17 @@ public final class AppUpdater {
     public static void installReadyUpdate(Context context) {
         Context app = context.getApplicationContext();
         File apk = UpdateInstaller.finalApk(app);
+        UpdateState expected = current(app);
+        try {
+            if (expected.expectedSha256.length() != 64 || expected.totalBytes != apk.length()
+                    || !expected.expectedSha256.equalsIgnoreCase(sha256Of(apk))) {
+                postToast(app, "Downloaded update checksum could not be verified. Please download it again.");
+                return;
+            }
+        } catch (IOException error) {
+            postToast(app, "Downloaded update could not be read. Please download it again.");
+            return;
+        }
         UpdateInstaller.VerificationResult verification =
                 UpdateInstaller.verifyDownloadedApk(app, apk);
         if (!verification.valid) {

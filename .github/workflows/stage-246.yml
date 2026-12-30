@@ -304,3 +304,44 @@ jobs:
           path: verification-results
           archive: true
           if-no-files-found: ignore
+
+  signed-recall:
+    name: Exact signed v244 and v246 real recall comparison on Android ${{ matrix.api }}
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: smart-s-3.30.246-candidate
+          path: candidate
+      - name: Verify candidate and released baseline
+        run: |
+          test "$(cat candidate/source-commit.txt)" = "$GITHUB_SHA"
+          (cd candidate && sha256sum -c SHA256SUMS)
+          curl -fLsS --retry 3 https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.244/SmartSLauncher.apk -o baseline.apk
+          echo "2af67732a00c4503380e95f4c2d5e456d3ddac860a848b95ae942593b4d61572  baseline.apk" | sha256sum -c -
+          sudo chmod a+rw /dev/kvm
+      - name: Real search at configured 10003 and zero history limits
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: BASELINE_APK=baseline.apk CANDIDATE_APK=candidate/SmartSLauncher.apk python3 scripts/verify_246_signed_recall.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: signed-recall-246-api-${{ matrix.api }}
+          path: signed-recall-evidence
+          archive: true
+          if-no-files-found: ignore
