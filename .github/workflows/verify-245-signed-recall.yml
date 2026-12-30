@@ -31,7 +31,7 @@ jobs:
           curl -fLsS --retry 3 --max-time 120 https://github.com/tbzmike/smart-s-launcher/releases/download/v3.30.244/SmartSLauncher.apk -o baseline.apk
           echo "2af67732a00c4503380e95f4c2d5e456d3ddac860a848b95ae942593b4d61572  baseline.apk" | sha256sum -c -
           test "$(cat signed-candidate/source-commit.txt)" = "02a16e06a5d5f9e2f2665caa0b454c57c7bee7a6"
-          (cd signed-candidate && sha256sum -c SmartSLauncher.sha256)
+          echo "ac9eb805f2474c374ab1dee5b92e51fb1493865f70f4129735f2a150f77ef6b3  signed-candidate/SmartSLauncher.apk" | sha256sum -c -
           SDK="$ANDROID_HOME/build-tools/34.0.0"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
           for apk in baseline.apk signed-candidate/SmartSLauncher.apk; do
