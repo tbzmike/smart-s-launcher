@@ -127,6 +127,7 @@ public final class AutomaticUpdateDownloadService extends JobService {
                 connection.setRequestProperty("User-Agent", "Smart-S-Launcher-Android");
                 if (start > 0) connection.setRequestProperty("Range", "bytes=" + start + "-");
                 int code = connection.getResponseCode();
+                if (!"https".equalsIgnoreCase(connection.getURL().getProtocol())) throw new InvalidUpdate("Update server did not retain HTTPS");
                 if (start > 0 && code == 200) start = 0;
                 else if (start > 0 && (code != 206 ||
                         !validRange(connection.getHeaderField("Content-Range"), start, run.asset.size)))

@@ -345,7 +345,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements Shared
         SwitchPreference automatic = new SwitchPreference(requireContext());
         automatic.setKey(PeriodicUpdateCheck.PREF_ENABLED);
         automatic.setTitle("Automatic update checks");
-        automatic.setSummary("Check once a day when connected and notify only when a newer stable version is available. No automatic downloads.");
+        automatic.setSummary("Check once a day when connected and notify only for newer stable versions. Automatic downloading follows the separate setting below.");
         automatic.setDefaultValue(true);
         automatic.setOnPreferenceChangeListener((preference, newValue) -> {
             PeriodicUpdateCheck.setEnabled(requireContext(), Boolean.TRUE.equals(newValue));
