@@ -753,7 +753,9 @@ public final class FreeformRealGesture207Test {
             assertNotNull(frozenTask);
             assertTrue("Only selected frozen package enabled",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
             String frozenId="app://"+frozenComponent;
-            // A visible task precedes native geometry verification. The CI host may take several seconds\n            // just to finish resizing the task; wait for the real launcher callback, not first visibility.\n            long pinEnd=SystemClock.elapsedRealtime()+30000;
+            // A visible task precedes native geometry verification. The CI host may take several seconds
+            // just to finish resizing the task; wait for the real launcher callback, not first visibility.
+            long pinEnd=SystemClock.elapsedRealtime()+30000;
             boolean frozenRecorded=false;
             do{
                 frozenRecorded=fr.neamar.kiss.db.DBHelper.getHistory(app,100,
