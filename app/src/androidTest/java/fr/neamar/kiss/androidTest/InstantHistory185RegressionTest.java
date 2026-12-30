@@ -51,6 +51,11 @@ public final class InstantHistory185RegressionTest {
                             "test.message185", "Messages185", "group185", "exact185", 1,
                             "RecentSender185", "Recently searched message185", 185L);
                     rows.set(803, message);
+                    // These 804 synthetic rows are the complete saved fixture for this test.
+                    // v240+ also includes persisted provider recall in the same input cap;
+                    // clear the unrelated recall data left by previous instrumentation classes.
+                    search.cancelSearch();
+                    fr.neamar.kiss.db.DBHelper.clearHistory(activity);
                     installSavedRows(activity, rows);
 
                     assertImmediate(activity, "Inside803Window185", "setting://instant185/1");
@@ -104,6 +109,59 @@ public final class InstantHistory185RegressionTest {
                     restore(prefs, original);
                 }
             });
+        }
+    }
+
+    @Test public void combinedRecallAndHomeShareTheConfiguredWindow() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            MainActivity[] holder = new MainActivity[1];
+            scenario.onActivity(a -> holder[0] = a);
+            MainActivity a=holder[0];
+            SharedPreferences prefs=PreferenceManager.getDefaultSharedPreferences(a);
+            Map<String,?> original=prefs.getAll();
+            boolean frozen=prefs.getBoolean("freeze-history",false);
+            try {
+                scenario.onActivity(owner -> {
+                    SearchHandler.getInstance().cancelSearch();
+                    configure(prefs,"4","10");
+                    prefs.edit().putBoolean("freeze-history",false).commit();
+                });
+                fr.neamar.kiss.DataHandler data=fr.neamar.kiss.KissApplication.getApplication(a).getDataHandler();
+                long deadline=SystemClock.elapsedRealtime()+30000;
+                while(!data.isAllProvidersLoaded() && SystemClock.elapsedRealtime()<deadline) Thread.sleep(100);
+                org.junit.Assert.assertTrue("Providers loaded",data.isAllProvidersLoaded());
+                fr.neamar.kiss.pojo.AppPojo app=null;
+                for(fr.neamar.kiss.pojo.AppPojo item:data.getApplications()) {
+                    if(!item.isDisabled()&&!item.isExcluded()&&item.getName().matches("[A-Za-z]{4,}")) {app=item;break;}
+                }
+                assertNotNull("Genuine searchable app for recall fixture",app);
+                final fr.neamar.kiss.pojo.AppPojo target=app;
+                fr.neamar.kiss.db.DBHelper.clearHistory(a);
+                fr.neamar.kiss.searcher.SearchRecallCache.remember(a,data,"combinedfixture245",
+                        java.util.Collections.singletonList(target),4);
+                scenario.onActivity(owner -> {
+                    List<Pojo> rows=new ArrayList<>();
+                    rows.add(row(2450,"CombinedOld245"));
+                    rows.add(row(2451,"CombinedSecond245"));
+                    rows.add(row(2452,"CombinedThird245"));
+                    rows.add(row(2453,"CombinedFourth245"));
+                    installSavedRows(owner,rows);
+                    // The real recalled target has a newer recorded timestamp than the synthetic
+                    // Home rows. Five unique targets compete for four permitted input positions.
+                    assertEmptyImmediately(owner,"CombinedOld245");
+                    assertImmediate(owner,"CombinedSecond245","setting://instant185/2451");
+                    assertImmediate(owner,target.getName(),target.id);
+                    prefs.edit().putString("number-of-history-results","0").commit();
+                    assertEmptyImmediately(owner,target.getName());
+                });
+            } finally {
+                scenario.onActivity(owner -> {
+                    SearchHandler.getInstance().cancelSearch();
+                    restore(prefs,original);
+                    prefs.edit().putBoolean("freeze-history",frozen).commit();
+                });
+                fr.neamar.kiss.db.DBHelper.clearHistory(a);
+            }
         }
     }
 
