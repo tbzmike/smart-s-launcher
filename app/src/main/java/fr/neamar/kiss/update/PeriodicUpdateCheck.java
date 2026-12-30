@@ -28,7 +28,7 @@ import fr.neamar.kiss.BuildConfig;
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.SettingsActivity;
 
-/** One persisted, non-exact daily OS job. No update download, wake lock or timer. */
+/** One persisted, non-exact daily OS job. Separate unmetered download job; no persistent worker or timer. */
 public final class PeriodicUpdateCheck {
     public static final String PREF_ENABLED = "smart-periodic-update-check";
     static final int JOB_ID = 0x53535550; // SSUP
@@ -81,6 +81,7 @@ public final class PeriodicUpdateCheck {
         if (scheduler == null) return;
         if (!enabled) {
             scheduler.cancel(JOB_ID);
+            AutomaticUpdateScheduler.cancelQueued(context, true);
             cancelNotification(context);
             return;
         }
@@ -207,7 +208,7 @@ public final class PeriodicUpdateCheck {
         if (nm == null) return;
         NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
                 "New app versions", NotificationManager.IMPORTANCE_DEFAULT);
-        channel.setDescription("Notifies when a newer stable version is available; downloads remain manual.");
+        channel.setDescription("Notifies when a newer stable version is available; automatic downloads follow your download preference.");
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
     }

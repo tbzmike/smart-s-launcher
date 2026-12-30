@@ -36,7 +36,11 @@ pauses during launcher scrolling. Verification compares rendered row measurement
 
 These changes are maintained in this repository under the Smart S Launcher application ID `com.tbzmike.smartslauncher`.
 
-## Version 3.30.245 — lighter search and floating sidebar
+## Version 3.30.246 — automatic in-app updates and lighter search
+
+The daily Android job detects a newer stable release and schedules a separate, persisted unmetered-network job to download it automatically. Default-unset installs enable auto-download; an existing explicit opt-out remains off. Manual downloads remain available. Progress, cancellation, exact byte count, SHA-256 and package/signing/version verification happen inside the launcher. Android's native installation confirmation is always required. No continuous monitoring or automatic installation. Android may defer the job under battery/network/force-stop restrictions.
+
+### Search and floating sidebar improvements
 
 Saved-history and delayed provider ranking compile normalized query tokens once per search and avoid repeatedly padding every result label during matching. The existing five-second delayed deep search, configured History and Search limits, lexical tiers, frozen app handling and semantic search preferences remain unchanged. The included reference comparison verifies the same match tier for 800,000 normalized cases covering exact names, phrases, multilingual labels, package/tag terms and partial matches. At 1,000 and 50,000 synthetic saved rows the prepared lexical pass reduces host computation; this is not a full Android frame-latency measurement.
 

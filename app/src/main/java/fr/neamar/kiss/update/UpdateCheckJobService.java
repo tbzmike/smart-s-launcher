@@ -7,13 +7,14 @@ import android.os.Looper;
 
 import fr.neamar.kiss.utils.Log;
 
-/** Fetches only release metadata, then releases the job; all downloads are user initiated. */
+/** Fetches only release metadata, then releases the job; queues automatic transfer separately on unmetered connections. */
 public final class UpdateCheckJobService extends JobService {
     private int generation;
     private Thread worker;
 
     @Override public boolean onStartJob(JobParameters params) {
-        if (!PeriodicUpdateCheck.enabled(this) || !PeriodicUpdateCheck.notificationsAllowed(this)) return false;
+        if (!PeriodicUpdateCheck.enabled(this) || (!AutomaticUpdateScheduler.enabled(this)
+                && !PeriodicUpdateCheck.notificationsAllowed(this))) return false;
         final int run = ++generation;
         worker = new Thread(() -> {
             AppUpdater.ReleaseAsset result = null;
@@ -27,7 +28,10 @@ public final class UpdateCheckJobService extends JobService {
                 if (generation != run) return;
                 worker = null;
                 try {
-                    if (release != null) PeriodicUpdateCheck.considerRelease(this, release);
+                    if (release != null) {
+                        PeriodicUpdateCheck.considerRelease(this, release);
+                        AutomaticUpdateScheduler.schedule(this, release);
+                    }
                 } finally {
                     jobFinished(params, false);
                 }

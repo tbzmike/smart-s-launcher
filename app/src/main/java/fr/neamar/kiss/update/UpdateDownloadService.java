@@ -67,6 +67,12 @@ public final class UpdateDownloadService extends Service {
         }
 
         AppUpdater.UpdateState state = AppUpdater.current(this);
+        if (!AutomaticUpdateScheduler.reserveManual(this)) {
+            // Honor the foreground-service start contract before stopping; do not start another transfer.
+            startForegroundCompat(buildNotification(state));
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         startForegroundCompat(buildNotification(state.withTransfer(
                 AppUpdater.Phase.DOWNLOADING,
                 state.message.isEmpty() ? "Preparing Smart S Launcher update download…" : state.message,
@@ -89,6 +95,8 @@ public final class UpdateDownloadService extends Service {
     public void onDestroy() {
         HttpURLConnection connection = activeConnection;
         if (connection != null) connection.disconnect();
+        executor.shutdownNow();
+        AutomaticUpdateScheduler.releaseManual();
         super.onDestroy();
     }
 
@@ -351,6 +359,7 @@ public final class UpdateDownloadService extends Service {
 
     private void cancelTransfer() {
         cancelRequested.set(true);
+        AutomaticUpdateScheduler.suppress(this, AppUpdater.current(this).expectedSha256);
         HttpURLConnection connection = activeConnection;
         if (connection != null) connection.disconnect();
         Future<?> currentWorker = worker;

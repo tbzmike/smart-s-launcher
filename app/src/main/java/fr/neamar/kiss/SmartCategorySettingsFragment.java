@@ -291,9 +291,15 @@ public class SmartCategorySettingsFragment extends SettingsFragment {
 
         SwitchPreference autoDownload = new SwitchPreference(requireContext());
         autoDownload.setKey(AppUpdater.PREF_AUTO_DOWNLOAD);
-        autoDownload.setTitle("Automatically download updates while launcher is open");
-        autoDownload.setSummary("Optional existing behavior. Only checks when the launcher is visibly opened. Android still asks before installation.");
-        autoDownload.setDefaultValue(false);
+        autoDownload.setTitle("Automatically download updates");
+        autoDownload.setSummary("Downloads verified updates on unmetered connections. Manual downloads can use other connections. Android still asks before installation.");
+        autoDownload.setDefaultValue(true);
+        autoDownload.setOnPreferenceChangeListener((preference, value) -> {
+            android.content.Context app = requireContext().getApplicationContext();
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    fr.neamar.kiss.update.AutomaticUpdateScheduler.preferenceChanged(app, Boolean.TRUE.equals(value)));
+            return true;
+        });
         category.addPreference(autoDownload);
 
         Preference manual = new Preference(requireContext());

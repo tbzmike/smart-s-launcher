@@ -177,11 +177,11 @@ public final class AppUpdater {
         PeriodicUpdateCheck.reconcile(app);
     }
 
-    /** Legacy opt-in automatic downloads only run after a visible launcher resume. */
+    /** A foreground metadata check may queue the same unmetered OS job. */
     public static void maybeForegroundAutoDownload(Activity activity) {
         Context app = activity.getApplicationContext();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
-        if (!prefs.getBoolean(PREF_AUTO_DOWNLOAD, false)) return;
+        if (!AutomaticUpdateScheduler.allowed(app) || AutomaticUpdateScheduler.pending(app) || AutomaticUpdateScheduler.manualInProgress()) return;
         long now = System.currentTimeMillis();
         long last = prefs.getLong(PREF_LAST_CHECK_MS, 0L);
         if (now >= last && now - last < AUTO_CHECK_INTERVAL_MS) return;
@@ -192,12 +192,24 @@ public final class AppUpdater {
     public static void checkForUpdates(Context context, boolean userInitiated) {
         final Context app = context.getApplicationContext();
         final Activity activity = context instanceof Activity ? (Activity) context : null;
-        final long generation = CHECK_GENERATION.incrementAndGet();
+        final long generation;
+        synchronized (AutomaticUpdateScheduler.LOCK) {
+        if (AutomaticUpdateScheduler.running() || AutomaticUpdateScheduler.manualInProgress()) {
+            if (userInitiated) postToast(app, currentStatus(app));
+            return;
+        }
+        if (AutomaticUpdateScheduler.pending(app)) {
+            if (!userInitiated) return;
+            AutomaticUpdateScheduler.cancelQueued(app, false);
+        }
+        generation = CHECK_GENERATION.incrementAndGet();
 
         setState(app, new UpdateState(
                 Phase.CHECKING,
                 "Checking the latest successful Smart S Launcher release…",
                 0L, 0L, 0L, "", "", "", "", "", 0L));
+
+        }
 
         WATCHDOG.schedule(() -> {
             if (CHECK_GENERATION.get() != generation) return;
@@ -279,16 +291,8 @@ public final class AppUpdater {
 
                 if (userInitiated && activity != null) {
                     mainHandler().post(() -> showUpdateDialog(activity, available));
-                } else if (!userInitiated && activity != null) {
-                    // This path is the existing opt-in foreground download only. The periodic job
-                    // never calls checkForUpdates and cannot trigger a download.
-                    mainHandler().post(() -> {
-                        if (!activity.isFinishing() && !activity.isDestroyed() && activity.hasWindowFocus()
-                                && PreferenceManager.getDefaultSharedPreferences(app)
-                                    .getBoolean(PREF_AUTO_DOWNLOAD, false)) {
-                            startDownload(app);
-                        }
-                    });
+                } else if (!userInitiated) {
+                    AutomaticUpdateScheduler.schedule(app, release);
                 }
             } catch (Throwable t) {
                 if (CHECK_GENERATION.get() != generation) return;
@@ -312,6 +316,10 @@ public final class AppUpdater {
             return;
         }
 
+        if (!AutomaticUpdateScheduler.reserveManual(app)) {
+            postToast(app, "Automatic download already in progress");
+            return;
+        }
         setState(app, state.withTransfer(
                 Phase.DOWNLOADING, "Preparing Smart S Launcher update download…",
                 Math.min(state.bytesDownloaded, state.totalBytes), 0L));
@@ -324,6 +332,7 @@ public final class AppUpdater {
                 app.startService(intent);
             }
         } catch (RuntimeException e) {
+            AutomaticUpdateScheduler.releaseManual();
             setState(app, state.withTransfer(
                     Phase.ERROR, "Unable to start update download: " + safeMessage(e), 0L, 0L));
             postToast(app, "Unable to start update download");
@@ -332,6 +341,8 @@ public final class AppUpdater {
 
     public static void cancelDownload(Context context) {
         Context app = context.getApplicationContext();
+        if (AutomaticUpdateScheduler.cancelByUser(app)) return;
+        AutomaticUpdateScheduler.suppress(app, current(app).expectedSha256);
         Intent intent = new Intent(app, UpdateDownloadService.class)
                 .setAction(UpdateDownloadService.ACTION_CANCEL);
         try {
@@ -347,7 +358,16 @@ public final class AppUpdater {
         Context app = context.getApplicationContext();
         UpdateState state = current(app);
         if (!state.active() && state.phase != Phase.PAUSED_SYSTEM) return;
+        if (AutomaticUpdateScheduler.pending(app)) return;
+        if (AutomaticUpdateScheduler.automaticPartial(app, state.expectedSha256)) {
+            if (AutomaticUpdateScheduler.allowed(app)) {
+                AutomaticUpdateScheduler.schedule(app, new ReleaseAsset(state.assetName,
+                        state.assetUrl, state.totalBytes, state.expectedSha256, state.releaseUpdatedAt));
+            }
+            return;
+        }
         if (state.assetUrl.isEmpty() || state.expectedSha256.length() != 64) return;
+        if (!AutomaticUpdateScheduler.reserveManual(app)) return;
 
         Intent intent = new Intent(app, UpdateDownloadService.class)
                 .setAction(UpdateDownloadService.ACTION_START_OR_RESUME);
@@ -358,6 +378,7 @@ public final class AppUpdater {
                 app.startService(intent);
             }
         } catch (RuntimeException ignored) {
+            AutomaticUpdateScheduler.releaseManual();
             // Persisted partial bytes remain resumable when the launcher next returns foreground.
         }
     }
@@ -492,6 +513,8 @@ public final class AppUpdater {
     }
 
     static ReleaseAsset fetchLatestRelease() throws Exception {
+        ReleaseAsset testAsset = AutomaticUpdateTransport.fixtureRelease();
+        if (testAsset != null) return testAsset;
         Exception primaryFailure = null;
         ReleaseAsset primary = null;
         try {
@@ -616,7 +639,7 @@ public final class AppUpdater {
                 asset.optString("sha256", ""), root.optString("publishedAt", ""));
     }
 
-    private static ReleaseAsset verifiedReleaseAsset(String name, String url,
+    static ReleaseAsset verifiedReleaseAsset(String name, String url,
                                                      long size, String sha,
                                                      String updatedAt) throws IOException {
         if (size <= 0L) throw new IOException("Release APK has an invalid size");

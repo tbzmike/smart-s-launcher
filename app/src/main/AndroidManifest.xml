@@ -352,6 +352,10 @@
                 android:value="Continuous local battery telemetry for Smart S battery monitor" />
         </service>
         <service
+            android:name=".update.AutomaticUpdateDownloadService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <service
             android:name=".update.UpdateCheckJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
