@@ -1,0 +1,100 @@
+name: Promote exact verified Smart S Launcher 3.30.246
+on:
+  push:
+    branches:
+      - publish/3.30.246-verified
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: promote-smart-s-3.30.246
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: tbzmike/smart-s-launcher
+      EXPECTED_SOURCE: 40116415d20a2f847a611fc6016cae5780dfebb9
+      TAG: v3.30.246
+      BUILD_RUN: '52773181928'
+      ARTIFACT_ID: '18248959849'
+    steps:
+      - name: Verify completed candidate and extract checked assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/$BUILD_RUN --jq .conclusion)" = success
+          test "$(gh api repos/$GH_REPO/actions/runs/$BUILD_RUN --jq .head_sha)" = "$EXPECTED_SOURCE"
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v3.30.244
+          gh api repos/$GH_REPO/git/ref/heads/master --jq .object.sha > "$RUNNER_TEMP/master-before"
+          mkdir -p "$RUNNER_TEMP/promotion"
+          cd "$RUNNER_TEMP/promotion"
+          gh api repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip > candidate.zip
+          echo '658121ab257c519652c8b3788277fabb538f4244459e0db755d8c98c9aa3072c  candidate.zip' | sha256sum -c -
+          unzip -q candidate.zip
+          sha256sum -c SHA256SUMS
+          test "$(cat source-commit.txt)" = "$EXPECTED_SOURCE"
+          grep -F 'Signer #1 certificate SHA-256 digest: 9da351d1880aee204832325b32bbe99f39f2b2b3dc178ec0e5d99d26ac236b53' apk-verification.txt
+          head -1 package-badging.txt | grep -F "name='com.tbzmike.smartslauncher'" | grep -F "versionCode='675'" | grep -F "versionName='3.30.246'"
+          echo '132e5bc757a8cae635b87dba6d394b7c687368c329aca9a6da7d486b2dcab3f3  SmartSLauncher.apk' | sha256sum -c -
+          echo '1e9c62481e67b15d922ef57c61bf00caccf352579e45e87d4d96a78fadb314ee  source.zip' | sha256sum -c -
+          echo '76aaaf2e532ce328495e6ad7b04227758bf14b8e4fc6e696299a7514c037b2a4  SmartSLauncher-debug.apk' | sha256sum -c -
+          unzip -tq source.zip
+          test "$(unzip -z source.zip | tail -1)" = "$EXPECTED_SOURCE"
+          jq -e --arg sha "$EXPECTED_SOURCE" '.version=="3.30.246" and .versionCode==675 and .sha==$sha and .production.sha256=="132e5bc757a8cae635b87dba6d394b7c687368c329aca9a6da7d486b2dcab3f3"' latest-green.json >/dev/null
+      - name: Create exact tag and draft release; verify uploaded bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/promotion"
+          if gh api repos/$GH_REPO/git/ref/tags/$TAG >/dev/null 2>&1; then
+            test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$EXPECTED_SOURCE"
+          else
+            gh api --method POST repos/$GH_REPO/git/refs -f ref="refs/tags/$TAG" -f sha="$EXPECTED_SOURCE" >/dev/null
+          fi
+          test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$EXPECTED_SOURCE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; do not replace existing assets or publication automatically.' >&2
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Smart S Launcher 3.30.246
+
+          - New stable updates are automatically downloaded on unmetered networks by Android-scheduled background jobs by default (existing opt-outs remain off). The built-in updater resumes interrupted transfers, verifies checksum, size, package, signer and version, and always requires Android's installation confirmation. Manual downloads remain available.
+          - Faster saved-history and deep lexical matching: normalized results retain identical ranking tiers and the configured History/Search limits and five-second history-first behavior.
+          - Floating sidebar loads only visible app icons asynchronously with a bounded cache; closing cancels unfinished work. Existing gestures, frozen-app launch, exact native floating task reuse and pin/history behavior remain intact.
+
+          Signed upgrade from 3.30.244, real history recall, native sidebar, scheduled update/resume and regression tests passed on Android 15 and 16 emulators. Physical OEM device testing remains outstanding. The production signing certificate is unchanged. [Verification run](https://github.com/tbzmike/smart-s-launcher/actions/runs/52773181928).
+          NOTES
+          gh release create "$TAG" --verify-tag --draft --title "Smart S Launcher 3.30.246" --notes-file release-notes.md SmartSLauncher.apk SmartSLauncher-debug.apk smart-s-launcher-3.30.246.apk app-debug.apk source.zip latest-green.json
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          mkdir -p draft-download
+          gh release download "$TAG" --dir draft-download --pattern '*'
+          cp SHA256SUMS draft-download/
+          (cd draft-download && sha256sum -c SHA256SUMS)
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 6
+      - name: Publish verified draft then independently compare public downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/promotion"
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v3.30.244
+          test "$(gh api repos/$GH_REPO/git/ref/tags/$TAG --jq .object.sha)" = "$EXPECTED_SOURCE"
+          gh release edit "$TAG" --draft=false --latest
+          for i in $(seq 1 20); do
+            if [ "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = "$TAG" ]; then break; fi
+            sleep 2
+          done
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = "$TAG"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          mkdir -p public-download
+          while read -r hash name; do
+            curl -fLsS --retry 4 --retry-all-errors --max-time 180 "https://github.com/$GH_REPO/releases/download/$TAG/$name" -o "public-download/$name"
+          done < SHA256SUMS
+          cp SHA256SUMS public-download/
+          (cd public-download && sha256sum -c SHA256SUMS)
+          test "$(gh api repos/$GH_REPO/git/ref/heads/master --jq .object.sha)" = "$(cat "$RUNNER_TEMP/master-before")"
+          gh release view "$TAG" --json url,tagName,isDraft,isPrerelease,assets --jq '{url,tagName,isDraft,isPrerelease,assets:[.assets[]|{name,size,url}]}'
+          echo "PASS: all six draft and public release assets byte-match exact tested candidate; master unchanged. Updater channel may now be advanced separately."

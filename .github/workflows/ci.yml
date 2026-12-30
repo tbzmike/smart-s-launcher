@@ -15,6 +15,7 @@ on:
       - '!candidate/3.30.244-update-panel'
       - '!candidate/3.30.245-search-sidebar'
       - '!candidate/3.30.246-auto-download'
+      - '!publish/3.30.246-verified'
   pull_request:
     branches:
       - master
