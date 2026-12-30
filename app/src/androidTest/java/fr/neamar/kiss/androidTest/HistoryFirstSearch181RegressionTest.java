@@ -43,10 +43,31 @@ public final class HistoryFirstSearch181RegressionTest {
             org.junit.Assert.assertTrue("Full scan persisted the untapped app",found);
             fr.neamar.kiss.searcher.SearchRecallCache.invalidate();
             fr.neamar.kiss.searcher.SearchRecallCache.warm(a,data,10003);
+            android.content.SharedPreferences prefs=androidx.preference.PreferenceManager.getDefaultSharedPreferences(a);
+            int configured=(int)Double.parseDouble(prefs.getString("number-of-history-results",prefs.getString("number-of-display-elements","50")));
+            boolean inRecallWindow=false;
+            for(fr.neamar.kiss.db.DBHelper.SearchRecallRow row:fr.neamar.kiss.db.DBHelper.getRecallWindow(a,configured))
+                if (id.equals(row.record)) inRecallWindow=true;
+            final boolean inWindow=inRecallWindow;
             scenario.onActivity(owner -> {
                 owner.searchEditText.setText(name);
                 boolean visible=false;
                 for(int i=0;i<owner.adapter.getCount();i++) if(id.equals(owner.adapter.getItem(i).getPojoId())) visible=true;
+                try {
+                    Field saved=SearchHandler.class.getDeclaredField("savedIds");
+                    saved.setAccessible(true);
+                    java.util.Set<?> savedIds=(java.util.Set<?>)saved.get(SearchHandler.getInstance());
+                    java.lang.reflect.Method m=fr.neamar.kiss.searcher.SearchRecallCache.class.getDeclaredMethod("current");
+                    m.setAccessible(true); Object snapshot=m.invoke(null);
+                    Field recent=snapshot.getClass().getDeclaredField("recent");recent.setAccessible(true);
+                    java.util.List<?> entries=(java.util.List<?>)recent.get(snapshot);
+                    boolean targetInSnapshot=false;
+                    for(Object entry:entries){Field targetId=entry.getClass().getDeclaredField("id");targetId.setAccessible(true);if(id.equals(targetId.get(entry)))targetInSnapshot=true;}
+                    System.out.println("RECALL_245_DIAGNOSTIC target="+id+" name="+name+" prefix="+prefix+" configured="+configured
+                            +" inSqlWindow="+inWindow+" inSnapshot="+targetInSnapshot+" snapshotCount="+entries.size()
+                            +" inPreparedWindow="+savedIds.contains(id)+" preparedCount="+savedIds.size()
+                            +" adapterCount="+owner.adapter.getCount()+" visible="+visible);
+                } catch (ReflectiveOperationException ex) {throw new AssertionError(ex);}
                 org.junit.Assert.assertTrue("Rehydrated name matches before the second full scan",visible);
                 SearchHandler.getInstance().cancelSearch();
             });

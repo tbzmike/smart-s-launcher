@@ -1,0 +1,53 @@
+name: Compare legacy recall assertion on exact 3.30.244 baseline
+on:
+  push:
+    branches: [verify/3.30.245-recall-baseline]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Compile original 3.30.244 source with test-only diagnostics
+        shell: bash
+        run: |
+          grep -F 'versionCode 673' app/build.gradle
+          grep -F 'versionName "3.30.244"' app/build.gradle
+          sed -i 's/minifyEnabled true/minifyEnabled false/g; s/shrinkResources = true/shrinkResources = false/g' app/build.gradle
+          bash ./gradlew --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          mkdir -p runtime-input
+          cp app/build/outputs/apk/debug/app-debug.apk runtime-input/instrumented-debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk runtime-input/instrumentation.apk
+      - name: Enable hardware acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Reproduce identical test sequence and print the actual saved window
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          script: >-
+            bash -c 'export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; bash scripts/verify_244_notification_and_settings.sh; adb shell am force-stop com.tbzmike.smartslauncher.debug; bash scripts/prepare_runtime_home.sh recall-baseline; adb shell am instrument -w -r -e class fr.neamar.kiss.androidTest.HistoryFirstSearch181RegressionTest com.tbzmike.smartslauncher.debug.test/androidx.test.runner.AndroidJUnitRunner | tee verification-results/legacy-baseline.log; grep -F RECALL_245_DIAGNOSTIC verification-results/legacy-baseline.log; grep -qE "OK \\([0-9]+ tests?\\)" verification-results/legacy-baseline.log'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recall-baseline-${{ matrix.api }}
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore
