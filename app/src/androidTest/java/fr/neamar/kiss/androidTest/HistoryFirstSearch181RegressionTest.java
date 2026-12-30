@@ -63,10 +63,12 @@ public final class HistoryFirstSearch181RegressionTest {
                     java.util.List<?> entries=(java.util.List<?>)recent.get(snapshot);
                     boolean targetInSnapshot=false;
                     for(Object entry:entries){Field targetId=entry.getClass().getDeclaredField("id");targetId.setAccessible(true);if(id.equals(targetId.get(entry)))targetInSnapshot=true;}
-                    System.out.println("RECALL_245_DIAGNOSTIC target="+id+" name="+name+" prefix="+prefix+" configured="+configured
+                    String diagnostic="RECALL_245_DIAGNOSTIC target="+id+" name="+name+" prefix="+prefix+" configured="+configured
                             +" inSqlWindow="+inWindow+" inSnapshot="+targetInSnapshot+" snapshotCount="+entries.size()
                             +" inPreparedWindow="+savedIds.contains(id)+" preparedCount="+savedIds.size()
-                            +" adapterCount="+owner.adapter.getCount()+" visible="+visible);
+                            +" adapterCount="+owner.adapter.getCount()+" visible="+visible;
+                    android.util.Log.i("Recall245", diagnostic);
+                    org.junit.Assert.assertTrue(diagnostic, visible);
                 } catch (ReflectiveOperationException ex) {throw new AssertionError(ex);}
                 org.junit.Assert.assertTrue("Rehydrated name matches before the second full scan",visible);
                 SearchHandler.getInstance().cancelSearch();

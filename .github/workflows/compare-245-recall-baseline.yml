@@ -43,7 +43,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: false
           script: >-
-            bash -c 'export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; bash scripts/verify_244_notification_and_settings.sh; adb shell am force-stop com.tbzmike.smartslauncher.debug; bash scripts/prepare_runtime_home.sh recall-baseline; adb shell am instrument -w -r -e class fr.neamar.kiss.androidTest.HistoryFirstSearch181RegressionTest com.tbzmike.smartslauncher.debug.test/androidx.test.runner.AndroidJUnitRunner | tee verification-results/legacy-baseline.log; grep -F RECALL_245_DIAGNOSTIC verification-results/legacy-baseline.log; grep -qE "OK \\([0-9]+ tests?\\)" verification-results/legacy-baseline.log'
+            bash -c 'export SMART_S_RUNTIME_INPUT="$GITHUB_WORKSPACE/runtime-input"; bash scripts/verify_244_notification_and_settings.sh; adb shell am force-stop com.tbzmike.smartslauncher.debug; bash scripts/prepare_runtime_home.sh recall-baseline; adb shell am instrument -w -r -e class fr.neamar.kiss.androidTest.HistoryFirstSearch181RegressionTest com.tbzmike.smartslauncher.debug.test/androidx.test.runner.AndroidJUnitRunner | tee verification-results/legacy-baseline.log; adb logcat -d -s Recall245:I | tee verification-results/recall-diagnostics.log; grep -F RECALL_245_DIAGNOSTIC verification-results/recall-diagnostics.log; grep -qE "OK \\([0-9]+ tests?\\)" verification-results/legacy-baseline.log'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
