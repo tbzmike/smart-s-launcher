@@ -1,0 +1,1 @@
+Test-only branch from exact 3.30.244 tag. Production app files are unchanged; legacy recall assertion and test sequence retained. Extra diagnostics inspect the configured display limit, SQL and prepared window before the assertion. No publishing.
