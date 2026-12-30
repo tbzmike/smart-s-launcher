@@ -15,3 +15,5 @@ run_test fr.neamar.kiss.androidTest.HistoryFirstSearch181RegressionTest 245-hist
 run_test fr.neamar.kiss.androidTest.TwoStageSearch240RegressionTest 245-stable-generation-and-ranking
 run_test fr.neamar.kiss.androidTest.InstantHistory185RegressionTest 245-instant-history
 run_test fr.neamar.kiss.androidTest.HomeDiscoverSwipeRegressionTest 245-home-gestures
+
+run_test fr.neamar.kiss.db.SearchRecallDatabase195RegressionTest 245-persistent-recall-db
