@@ -345,3 +345,42 @@ jobs:
           path: signed-recall-evidence
           archive: true
           if-no-files-found: ignore
+
+  automatic-update:
+    name: Actual scheduled APK download, Range resume and verification on Android ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-input-246
+          path: runtime-input
+      - name: Verify shared app and instrumentation source identity
+        run: |
+          test "$(cat runtime-input/source-commit.txt)" = "$GITHUB_SHA"
+          (cd runtime-input && sha256sum -c SHA256SUMS)
+          sudo chmod a+rw /dev/kvm
+      - name: Real metadata and download jobs with same-signer APK fixture
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/verify_246_auto_update.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: auto-update-246-api-${{ matrix.api }}
+          path: verification-results
+          archive: true
+          if-no-files-found: ignore

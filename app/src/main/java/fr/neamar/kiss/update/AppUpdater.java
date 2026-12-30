@@ -81,6 +81,9 @@ public final class AppUpdater {
     private static final ScheduledExecutorService WATCHDOG =
             Executors.newSingleThreadScheduledExecutor();
     private static final AtomicLong CHECK_GENERATION = new AtomicLong();
+    private static final AtomicLong ACTIVE_CHECK_GENERATION = new AtomicLong();
+
+    static boolean metadataCheckInProgress() { return ACTIVE_CHECK_GENERATION.get() != 0L; }
 
     enum Phase {
         IDLE,
@@ -207,6 +210,7 @@ public final class AppUpdater {
                 return;
             }
             generation = CHECK_GENERATION.incrementAndGet();
+            ACTIVE_CHECK_GENERATION.set(generation);
             prior = current(app);
             setState(app, new UpdateState(
                     Phase.CHECKING,
@@ -224,6 +228,7 @@ public final class AppUpdater {
             setState(app, new UpdateState(
                     Phase.ERROR, message,
                     0L, 0L, 0L, "", "", "", "", "", 0L));
+            ACTIVE_CHECK_GENERATION.compareAndSet(generation, 0L);
             if (userInitiated) postToast(app, message);
         }, CHECK_WATCHDOG_SECONDS, TimeUnit.SECONDS);
 
@@ -304,6 +309,8 @@ public final class AppUpdater {
                         Phase.ERROR, "Update check failed: " + reason,
                         0L, 0L, 0L, "", "", "", "", "", 0L));
                 if (userInitiated) postToast(app, "Update check failed: " + reason);
+            } finally {
+                ACTIVE_CHECK_GENERATION.compareAndSet(generation, 0L);
             }
         });
     }

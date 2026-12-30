@@ -62,7 +62,10 @@ public final class HistoryFirstSearch181RegressionTest {
                 });
                 // Simulate rehydrating the persisted recall cache after its previous owner is gone.
                 fr.neamar.kiss.searcher.SearchRecallCache.invalidate();
-                fr.neamar.kiss.searcher.SearchRecallCache.warm(a,data,10003);
+                // Provider refresh can invalidate the synthetic cache immediately after an explicit
+                // warm. Wait for the real persisted target to resolve off the UI thread before
+                // issuing the next keystroke; do not wait for the next provider search.
+                awaitRecallWarm(a, data, id, 10003);
                 scenario.onActivity(owner -> {
                     owner.searchEditText.setText(name);
                     assertVisibleImmediately(owner, id);
@@ -84,6 +87,31 @@ public final class HistoryFirstSearch181RegressionTest {
                 fr.neamar.kiss.db.DBHelper.clearHistory(a);
             }
         }
+    }
+
+    private static void awaitRecallWarm(MainActivity a, fr.neamar.kiss.DataHandler data, String id, int limit) throws Exception {
+        long until = android.os.SystemClock.elapsedRealtime() + 30000;
+        Class<?> cache = fr.neamar.kiss.searcher.SearchRecallCache.class;
+        java.lang.reflect.Method current = cache.getDeclaredMethod("current");
+        current.setAccessible(true);
+        int readyCount=0;
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            if (!data.isAllProvidersLoaded()) { Thread.sleep(100); continue; }
+            fr.neamar.kiss.searcher.SearchRecallCache.warm(a,data,limit);
+            Object snap=current.invoke(null);
+            Field ready=snap.getClass().getDeclaredField("ready"); ready.setAccessible(true);
+            Field loaded=snap.getClass().getDeclaredField("loadedLimit"); loaded.setAccessible(true);
+            Field rows=snap.getClass().getDeclaredField("recent"); rows.setAccessible(true);
+            if (ready.getBoolean(snap) && loaded.getInt(snap)>=limit) {
+                for(Object row:(java.util.List<?>)rows.get(snap)) {
+                    Field rowId=row.getClass().getDeclaredField("id"); rowId.setAccessible(true);
+                    if(id.equals(rowId.get(row))) { readyCount++; break; }
+                }
+                if (readyCount>=2) return;
+            } else readyCount=0;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Persisted target did not resolve in the real warmed recall window: "+id);
     }
 
     private static long generation(String field) {

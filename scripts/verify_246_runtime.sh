@@ -17,5 +17,3 @@ run_test fr.neamar.kiss.androidTest.InstantHistory185RegressionTest 245-instant-
 run_test fr.neamar.kiss.androidTest.HomeDiscoverSwipeRegressionTest 245-home-gestures
 
 run_test fr.neamar.kiss.db.SearchRecallDatabase195RegressionTest 245-persistent-recall-db
-
-run_test fr.neamar.kiss.update.AutomaticUpdateDownloadTest 246-automatic-update

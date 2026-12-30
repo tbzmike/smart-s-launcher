@@ -90,7 +90,7 @@ public final class AutomaticUpdateScheduler {
             SharedPreferences p = prefs(context);
             if (asset.sha256.equals(p.getString(SUPPRESSED_SHA, ""))) return false;
             AppUpdater.UpdateState current = AppUpdater.current(context);
-            if (current.phase == AppUpdater.Phase.CHECKING) return false;
+            if (current.phase == AppUpdater.Phase.CHECKING && AppUpdater.metadataCheckInProgress()) return false;
             if (current.phase == AppUpdater.Phase.READY_TO_INSTALL
                     && asset.sha256.equals(current.expectedSha256)
                     && UpdateInstaller.finalApk(context).length() == asset.size) return true;

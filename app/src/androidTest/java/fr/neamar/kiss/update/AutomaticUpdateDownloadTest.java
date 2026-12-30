@@ -99,6 +99,13 @@ public class AutomaticUpdateDownloadTest {
             assertFalse(AutomaticUpdateScheduler.schedule(c, new AppUpdater.ReleaseAsset(asset.name,
                     asset.downloadUrl.replace("3.30.247",BuildConfig.VERSION_NAME),asset.size,asset.sha256,"")));
 
+            long idleEnd=System.currentTimeMillis()+35000;
+            while (AppUpdater.metadataCheckInProgress() && System.currentTimeMillis()<idleEnd) Thread.sleep(100);
+            assertFalse(AppUpdater.metadataCheckInProgress());
+            // Simulate the persisted status left by a process killed during metadata retrieval;
+            // no live check owns this state in the current process.
+            AppUpdater.updateFromService(c, AppUpdater.UpdateState.idle().withTransfer(
+                    AppUpdater.Phase.CHECKING,"Interrupted previous check",0,0),true);
             PeriodicUpdateCheck.reconcile(c);
             shell("cmd jobscheduler run -f "+c.getPackageName()+" "+PeriodicUpdateCheck.JOB_ID);
             long end=System.currentTimeMillis()+20000;

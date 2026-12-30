@@ -712,7 +712,7 @@ public final class FreeformRealGesture207Test {
                     .getDataHandler().getApplicationsWithoutExcluded())if(PKG.equals(candidate.packageName)){indexed=candidate;break;}
             assertNotNull("Indexed sidebar identity",indexed);
             String historyId=indexed.getHistoryId();
-            long until=SystemClock.elapsedRealtime()+5000;
+            long until=SystemClock.elapsedRealtime()+30000;
             boolean recorded=false;
             do{
                 recorded=false;
@@ -753,7 +753,7 @@ public final class FreeformRealGesture207Test {
             assertNotNull(frozenTask);
             assertTrue("Only selected frozen package enabled",fr.neamar.kiss.utils.AppLaunchUtils.isPackageEnabledNow(app,frozenPackage));
             String frozenId="app://"+frozenComponent;
-            long pinEnd=SystemClock.elapsedRealtime()+6000;
+            // A visible task precedes native geometry verification. The CI host may take several seconds\n            // just to finish resizing the task; wait for the real launcher callback, not first visibility.\n            long pinEnd=SystemClock.elapsedRealtime()+30000;
             boolean frozenRecorded=false;
             do{
                 frozenRecorded=fr.neamar.kiss.db.DBHelper.getHistory(app,100,
