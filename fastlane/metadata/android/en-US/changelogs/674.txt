@@ -1,0 +1,1 @@
+Faster saved-history and deep lexical ranking while keeping the exact five-second history-first behavior, search limits and result ordering. Floating sidebar now loads visible application icons off the UI thread with a bounded cache; closing it cancels pending icon work. Existing desktop, shortcuts, frozen app launches, gestures and updater retained.

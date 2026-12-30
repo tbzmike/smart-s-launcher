@@ -555,7 +555,13 @@ public final class FreeformRealGesture207Test {
                         int relative=i-list.getFirstVisiblePosition();
                         if(relative<0||relative>=list.getChildCount()){list.setSelection(i);return;}
                         android.view.View row=list.getChildAt(relative);
-                        if(row!=null&&row.isShown()&&row.getWidth()>0&&row.getHeight()>0){
+                        if(row instanceof android.widget.TextView&&row.isShown()&&row.getWidth()>0&&row.getHeight()>0){
+                            android.util.LruCache<?,?> cache = (android.util.LruCache<?,?>) fieldValue(sidebar,"icons");
+                            Object loaded = cache.snapshot().get(appRow.id);
+                            if (loaded == null || ((android.widget.TextView)row).getCompoundDrawablesRelative()[0] != loaded) {
+                                diagnostic.set("Waiting for asynchronous icon for current bound row");
+                                return;
+                            }
                             int[] xy=new int[2],listXY=new int[2];
                             row.getLocationOnScreen(xy);list.getLocationOnScreen(listXY);
                             Rect rect=new Rect(xy[0],xy[1],xy[0]+row.getWidth(),xy[1]+row.getHeight());
@@ -571,6 +577,22 @@ public final class FreeformRealGesture207Test {
         }while(SystemClock.elapsedRealtime()<deadline);
         assertNotNull("Real sidebar search row: "+pkg+" "+diagnostic.get(),target.get());
         Rect r=target.get();tap(r.centerX(),r.centerY());
+        long closedDeadline = SystemClock.elapsedRealtime() + 6000;
+        java.util.concurrent.atomic.AtomicBoolean cleared = new java.util.concurrent.atomic.AtomicBoolean();
+        do {
+            instrumentation.runOnMainSync(() -> {
+                try {
+                    SmartFloatingSidebar sidebar = SmartFloatingSidebar.current();
+                    if (sidebar == null) return;
+                    Object panel = fieldValue(sidebar, "panel");
+                    android.util.LruCache<?,?> cache = (android.util.LruCache<?,?>) fieldValue(sidebar, "icons");
+                    cleared.set(panel == null && fieldValue(sidebar, "iconWork") == null && cache.size() == 0);
+                } catch (Exception failure) { throw new AssertionError(failure); }
+            });
+            if (cleared.get()) break;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < closedDeadline);
+        assertTrue("Autoclose releases icon cache and pending work", cleared.get());
     }
 
     @Test public void keyboardFitPreservesWidthAndLeavesCaptionRoom() {

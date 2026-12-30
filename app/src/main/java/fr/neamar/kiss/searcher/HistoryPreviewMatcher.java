@@ -77,6 +77,7 @@ final class HistoryPreviewMatcher {
         boolean keepFrozenSearchable = FrozenAppPreferences.keepSearchable(activity);
         boolean enableExcludedApps = prefs.getBoolean("enable-excluded-apps", false);
 
+        SearchMatchQuality.Prepared prepared = SearchMatchQuality.prepare(normalizedQuery);
         // Apply the current History limit BEFORE matching. Older rows must not leak into the
         // instant stage when the user reduces 803 to 403; the Search-results limit is separate.
         int from = Math.max(0, history.entries.size() - historyLimit);
@@ -106,7 +107,7 @@ final class HistoryPreviewMatcher {
             }
             String name = entry.name;
             String candidate = entry.candidate;
-            int quality = SearchMatchQuality.rank(normalizedQuery, name, candidate);
+            int quality = prepared.rank(name, candidate);
             if (quality > 0) ranked.get(quality).add(pojo);
         }
         // Stable ordering by lexical match quality; newest wins ties within each tier.
@@ -121,9 +122,9 @@ final class HistoryPreviewMatcher {
     static List<Pojo> rankMerged(String query, java.util.Collection<Pojo> items) {
         List<List<Pojo>> ranked = new ArrayList<>(6);
         for (int i = 0; i < 6; i++) ranked.add(new ArrayList<>());
-        String q = normalize(query);
+        SearchMatchQuality.Prepared prepared = SearchMatchQuality.prepare(normalize(query));
         for (Pojo pojo : items) {
-            int quality = SearchMatchQuality.rank(q, normalize(pojo.getName()), candidateText(pojo));
+            int quality = prepared.rank(normalize(pojo.getName()), candidateText(pojo));
             ranked.get(quality).add(pojo);
         }
         List<Pojo> result = new ArrayList<>(items.size());

@@ -11,7 +11,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -41,6 +40,7 @@ import fr.neamar.kiss.utils.ShortcutUtil;
  * fixed relevance constants used by generic web/app-store search actions.
  */
 public class QuerySearcher extends Searcher {
+    private final SearchMatchQuality.Prepared preparedLexicalQuery;
     private final CancellationSignal databaseCancellation = new CancellationSignal();
 
     public CancellationSignal getDatabaseCancellationSignal() { return databaseCancellation; }
@@ -113,6 +113,7 @@ public class QuerySearcher extends Searcher {
                          List<Pojo> historySeed) {
         super(activity, query, isRefresh);
         prefs = PreferenceManager.getDefaultSharedPreferences(activity);
+        preparedLexicalQuery = SearchMatchQuality.prepare(normalize(query));
         this.historySeed = historySeed == null ? new ArrayList<>() : new ArrayList<>(historySeed);
     }
 
@@ -278,7 +279,6 @@ public class QuerySearcher extends Searcher {
         if (isCancelled() || getMaxResultCount() <= 0) return;
         Set<String> excluded = new HashSet<>(dataHandler.getExcludedFromHistory());
         HistorySearcher resolver = new HistorySearcher(activity, false);
-        String normalized = normalize(query);
         try {
             for (String id : DBHelper.getAllSavedSearchIds(activity, databaseCancellation)) {
                 if (isCancelled()) return;
@@ -286,7 +286,7 @@ public class QuerySearcher extends Searcher {
                 Pojo pojo = resolver.resolveHistoryTarget(activity, dataHandler, id);
                 if (pojo == null || excluded.contains(pojo.id) || excluded.contains(pojo.getHistoryId())
                         || lexicalIds.contains(pojo.id) || !isVisibleHnswCandidate(pojo)) continue;
-                int quality = SearchMatchQuality.rank(normalized, normalize(pojo.getName()), candidateText(pojo));
+                int quality = preparedLexicalQuery.rank(normalize(pojo.getName()), candidateText(pojo));
                 if (quality == 0) continue;
                 pojo.relevance = 180;
                 promoteLaunchTarget(pojo);
@@ -428,12 +428,12 @@ public class QuerySearcher extends Searcher {
 
     private int hybridRelevance(Pojo pojo, int providerRelevance, float semanticScore,
                                 boolean providerMatched) {
-        float lexical = lexicalQuality(query, pojo, providerMatched);
+        float lexical = lexicalQuality(pojo, providerMatched);
         float provider = normalizeProviderRelevance(providerRelevance);
         float combined = (1f - semanticWeight) * lexical + semanticWeight * clamp01(semanticScore);
         combined += 0.12f * provider;
 
-        String normalizedQuery = normalize(query);
+        String normalizedQuery = preparedLexicalQuery.query;
         String normalizedName = normalize(pojo.getName());
         if (!normalizedQuery.isEmpty() && normalizedName.equals(normalizedQuery)) {
             combined += 0.38f;
@@ -454,14 +454,14 @@ public class QuerySearcher extends Searcher {
     private boolean isExactReachabilityMatch(Pojo pojo) {
         if (pojo == null || pojo instanceof SearchPojo) return false;
 
-        String normalizedQuery = normalize(query);
+        String normalizedQuery = preparedLexicalQuery.query;
         String normalizedName = normalize(pojo.getName());
         return !normalizedQuery.isEmpty() && normalizedName.equals(normalizedQuery);
     }
 
     private void promoteLaunchTarget(Pojo pojo) {
         if (pojo == null || pojo instanceof SearchPojo) return;
-        int quality = SearchMatchQuality.rank(normalize(query), normalize(pojo.getName()), candidateText(pojo));
+        int quality = preparedLexicalQuery.rank(normalize(pojo.getName()), candidateText(pojo));
         if (quality == 5) {
             pojo.relevance = EXACT_REACHABILITY_RELEVANCE;
         } else if (quality > 0) {
@@ -470,8 +470,8 @@ public class QuerySearcher extends Searcher {
         }
     }
 
-    private float lexicalQuality(String rawQuery, Pojo pojo, boolean providerMatched) {
-        String q = normalize(rawQuery);
+    private float lexicalQuality(Pojo pojo, boolean providerMatched) {
+        String q = preparedLexicalQuery.query;
         if (q.isEmpty() || pojo == null) return 0f;
 
         String name = normalize(pojo.getName());
@@ -482,7 +482,7 @@ public class QuerySearcher extends Searcher {
         if (name.contains(q)) return 0.86f;
         if (candidate.contains(q)) return 0.80f;
 
-        String[] queryTokens = q.split("\\s+");
+        String[] queryTokens = preparedLexicalQuery.tokens;
         boolean allTokens = true;
         int found = 0;
         for (String token : queryTokens) {
@@ -523,10 +523,7 @@ public class QuerySearcher extends Searcher {
     }
 
     private String normalize(String value) {
-        if (value == null) return "";
-        return value.toLowerCase(Locale.ROOT)
-                .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                .trim();
+        return SearchMatchQuality.normalize(value);
     }
 
     private float clamp01(float value) {

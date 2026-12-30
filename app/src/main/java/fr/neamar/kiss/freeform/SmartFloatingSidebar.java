@@ -93,7 +93,11 @@ public final class SmartFloatingSidebar {
     private ArrayAdapter<AppPojo> adapter;
     private List<AppPojo> all=Collections.emptyList();
     private Set<String> favorites=Collections.emptySet(),recent=Collections.emptySet(),running=Collections.emptySet();
-    private final Map<String,android.graphics.drawable.Drawable> icons=new HashMap<>();
+    private final android.util.LruCache<String,android.graphics.drawable.Drawable> icons =
+            new android.util.LruCache<>(96);
+    private java.util.concurrent.FutureTask<Void> iconWork;
+    private final Runnable loadVisibleIcons = this::startVisibleIconLoad;
+    private android.graphics.drawable.Drawable iconPlaceholder;
     private String section="All",query="";
     private ListView sidebarList;
     private final Map<String,TextView> tabsByName=new LinkedHashMap<>();
@@ -228,18 +232,26 @@ public final class SmartFloatingSidebar {
         }root.addView(tabs);paintTabs();
         TextView empty=new TextView(context);empty.setText("Loading installed apps…");empty.setTextColor(Color.WHITE);empty.setPadding(dp(8),dp(8),dp(8),dp(8));root.addView(empty);
         ListView list=new ListView(context);sidebarList=list;list.setDividerHeight(0);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        iconPlaceholder = context.getDrawable(android.R.drawable.sym_def_app_icon);
+        if (iconPlaceholder == null) iconPlaceholder = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
+        iconPlaceholder.setBounds(0, 0, dp(26), dp(26));
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == SCROLL_STATE_IDLE) queueVisibleIconLoad();
+            }
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) {
+                if (visible > 0) queueVisibleIconLoad();
+            }
+        });
         adapter=new ArrayAdapter<AppPojo>(context,android.R.layout.simple_list_item_1,new ArrayList<>()){
             @Override public View getView(int position,View convert,ViewGroup parent){
                 TextView row=(TextView)super.getView(position,convert,parent);
                 AppPojo app=getItem(position);row.setText(app.getName()+(app.isDisabled()?"  · Frozen":""));row.setTextColor(Color.WHITE);
                 row.setPadding(dp(8),dp(10),dp(8),dp(10));row.setCompoundDrawablePadding(dp(10));
+                row.setTag(app);
                 android.graphics.drawable.Drawable icon=icons.get(app.id);
-                if(icon==null){
-                    try{icon=context.getPackageManager().getActivityIcon(app.getComponent());}
-                    catch(android.content.pm.PackageManager.NameNotFoundException|RuntimeException ignored){icon=context.getPackageManager().getDefaultActivityIcon();}
-                    if(icon!=null){icon.setBounds(0,0,dp(26),dp(26));icons.put(app.id,icon);}
-                }
-                row.setCompoundDrawablesRelative(icon,null,null,null);
+                setRowIcon(row, icon == null ? iconPlaceholder : icon);
+                if (icon == null) queueVisibleIconLoad();
                 row.setAlpha(app.isDisabled()?0.72f:1f);
                 return row;
             }
@@ -257,9 +269,9 @@ public final class SmartFloatingSidebar {
         Rect bounds=wm.getCurrentWindowMetrics().getBounds();
         WindowManager.LayoutParams p=params(Math.min(dp(300),bounds.width()*3/4),Math.min(dp(520),bounds.height()*2/3),true,"Smart S floating app sidebar");
         p.gravity=(left()?Gravity.LEFT:Gravity.RIGHT)|Gravity.CENTER_VERTICAL;p.x=dp(8);
-        try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();
+        try{TemporaryFloatingVisibility.add(wm,root,p);panel=root;root.requestFocus();queueVisibleIconLoad();
             if(wantsRunningTasks())requestRunningTasks();}
-        catch(RuntimeException failure){adapter=null;return;}
+        catch(RuntimeException failure){close();return;}
         // Reuse Android's existing provider loader pool, rather than blocking the native
         // task/gesture worker with PackageManager and catalog queries.
         android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(()->{
@@ -280,6 +292,70 @@ public final class SmartFloatingSidebar {
             }
         });
     }
+    private void setRowIcon(TextView row, android.graphics.drawable.Drawable icon) {
+        if (icon != null) icon.setBounds(0, 0, dp(26), dp(26));
+        // Avoid triggering layout repeatedly when the same icon remains attached.
+        if (row.getCompoundDrawablesRelative()[0] != icon) {
+            row.setCompoundDrawablesRelative(icon, null, null, null);
+        }
+    }
+
+    private void queueVisibleIconLoad() {
+        if (panel != null && iconWork == null && !main.hasCallbacks(loadVisibleIcons)) {
+            main.post(loadVisibleIcons);
+        }
+    }
+
+    /** At most one batch, containing only currently visible rows. No icon Binder calls
+     * or package resource inflation on the touch/scroll thread. Pending row bindings
+     * are checked against the current identity instead of a recycled ListView row. */
+    private void startVisibleIconLoad() {
+        if (panel == null || sidebarList == null || iconWork != null) return;
+        Map<String, android.content.ComponentName> wanted = new LinkedHashMap<>();
+        for (int i = 0; i < sidebarList.getChildCount(); i++) {
+            View child = sidebarList.getChildAt(i);
+            if (!(child instanceof TextView) || !(child.getTag() instanceof AppPojo)) continue;
+            AppPojo app = (AppPojo) child.getTag();
+            android.graphics.drawable.Drawable cached = icons.get(app.id);
+            if (cached != null) setRowIcon((TextView) child, cached);
+            else wanted.put(app.id, app.getComponent());
+        }
+        if (wanted.isEmpty()) return;
+        final int request = generation;
+        iconWork = new java.util.concurrent.FutureTask<>(() -> {
+            Map<String, android.graphics.drawable.Drawable> loaded = new LinkedHashMap<>();
+            for (Map.Entry<String, android.content.ComponentName> entry : wanted.entrySet()) {
+                if (Thread.currentThread().isInterrupted()) return null;
+                android.graphics.drawable.Drawable icon;
+                try {
+                    icon = context.getPackageManager().getActivityIcon(entry.getValue());
+                } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) {
+                    icon = null;
+                }
+                // Null is recorded too: a missing package must not keep restarting the loader.
+                loaded.put(entry.getKey(), icon);
+            }
+            main.post(() -> {
+                if (generation != request || panel == null) return;
+                iconWork = null;
+                for (Map.Entry<String, android.graphics.drawable.Drawable> entry : loaded.entrySet()) {
+                    android.graphics.drawable.Drawable icon = entry.getValue();
+                    if (icon == null) icon = iconPlaceholder;
+                    if (icon != null) icons.put(entry.getKey(), icon);
+                }
+                // Re-read the attached children after the batch. Never write old icons onto
+                // recycled rows; if scrolling exposed new rows, fetch that new batch next.
+                startVisibleIconLoad();
+            });
+            return null;
+        });
+        try {
+            android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(iconWork);
+        } catch (java.util.concurrent.RejectedExecutionException overloaded) {
+            iconWork = null; // A later visible-row or scroll event can retry.
+        }
+    }
+
     private void filter(){
         if(adapter==null)return;
         String term=query.trim().toLowerCase(Locale.ROOT);
@@ -316,6 +392,14 @@ public final class SmartFloatingSidebar {
         sidebarList.setSelectionFromTop(Math.min(adapter.getCount()-1,prefs.getInt("sidebar-scroll:"+section,0)),
                 prefs.getInt("sidebar-offset:"+section,0));
     }
-    private void close(){rememberScroll();generation++;remove(panel);panel=null;sidebarList=null;tabsByName.clear();adapter=null;all=Collections.emptyList();favorites=Collections.emptySet();recent=Collections.emptySet();icons.clear();}
+    private void close(){
+        rememberScroll();generation++;
+        main.removeCallbacks(loadVisibleIcons);
+        if (iconWork != null) { iconWork.cancel(true); iconWork = null; }
+        View oldPanel = panel;panel=null;remove(oldPanel);
+        sidebarList=null;tabsByName.clear();adapter=null;
+        all=Collections.emptyList();favorites=Collections.emptySet();recent=Collections.emptySet();
+        icons.evictAll();iconPlaceholder=null;
+    }
     void destroy(){destroyed=true;prefs.unregisterOnSharedPreferenceChangeListener(listener);close();dropHandle();}
 }
